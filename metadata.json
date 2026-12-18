@@ -1,0 +1,6 @@
+{
+  "name": "DLS — Digital Lottery System",
+  "description": "Lottery management platform for tracking ticket sales, Ethiopian payment channels, and automated winning number draws.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

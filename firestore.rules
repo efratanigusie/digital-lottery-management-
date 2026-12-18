@@ -1,0 +1,703 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Security Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'edennigusie346@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'ageVerified', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.role in ['PLAYER', 'AGENT', 'ADMIN']
+        && (!('ageVerified' in data) || data.ageVerified is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'phone', 'kycStatus', 'walletBalanceEtb', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'kycStatus', 'kycIdNumber', 'walletBalanceEtb', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.phone is string
+        && data.phone.size() <= 20
+        && data.phone.matches('^(251[79][0-9]{8}|UNSET)$')
+        && data.kycStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED']
+        && (!('kycIdNumber' in data) || (data.kycIdNumber is string && data.kycIdNumber.size() <= 40))
+        && data.walletBalanceEtb is number
+        && data.walletBalanceEtb >= 0
+        && data.walletBalanceEtb <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLottery(data) {
+      return data.keys().hasAll([
+          'code', 'title', 'category', 'mechanism', 'drawMethod', 'bannerTheme', 'featured',
+          'ticketPriceEtb', 'minTicketsPerOrder', 'maxTicketsPerOrder', 'maxTotalTickets',
+          'prizeAmountEtb', 'pickCount', 'maxNumber', 'allowedPaymentMethods', 'minAge',
+          'jurisdiction', 'requireKyc', 'startDateMs', 'closingDateMs', 'drawDateMs',
+          'resultPublishDateMs', 'autoDraw', 'status', 'winningNumbers', 'ticketsSold',
+          'totalRevenueEtb', 'winnerCount', 'totalPayoutEtb', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'title', 'amharicTitle', 'description', 'category', 'mechanism', 'drawMethod',
+          'bannerTheme', 'featured', 'ticketPriceEtb', 'minTicketsPerOrder', 'maxTicketsPerOrder',
+          'maxTotalTickets', 'prizeAmountEtb', 'pickCount', 'maxNumber', 'predefinedPool',
+          'soldPredefinedTickets', 'allowedPaymentMethods', 'rulesText', 'purchasingInstructions',
+          'minAge', 'jurisdiction', 'requireKyc', 'responsiblePlayNotice', 'startDateMs',
+          'closingDateMs', 'drawDateMs', 'resultPublishDateMs', 'completedAtMs', 'autoDraw',
+          'status', 'winningNumbers', 'winningPredefinedCode', 'ticketsSold', 'totalRevenueEtb',
+          'winnerCount', 'totalPayoutEtb', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && (!('amharicTitle' in data) || (data.amharicTitle is string && data.amharicTitle.size() <= 100))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && data.category in ['DAILY', 'JACKPOT', 'EXPRESS', 'CHARITY', 'SPECIAL']
+        && data.mechanism in ['NUMBER_SELECTION', 'AUTO_GENERATED', 'PREDEFINED_TICKETS']
+        && data.drawMethod in ['CRYPTO_RANDOM', 'OPERATOR_MANUAL_ENTRY', 'PREDEFINED_POOL_DRAW']
+        && data.bannerTheme in ['ROYAL_BLUE', 'EMERALD', 'AMBER_GOLD', 'SLATE_OBSIDIAN']
+        && data.featured is bool
+        && data.ticketPriceEtb is number && data.ticketPriceEtb >= 1 && data.ticketPriceEtb <= 100000
+        && data.minTicketsPerOrder is int && data.minTicketsPerOrder >= 1 && data.minTicketsPerOrder <= 50
+        && data.maxTicketsPerOrder is int && data.maxTicketsPerOrder >= data.minTicketsPerOrder && data.maxTicketsPerOrder <= 100
+        && data.maxTotalTickets is int && data.maxTotalTickets >= 0 && data.maxTotalTickets <= 10000000
+        && data.prizeAmountEtb is number && data.prizeAmountEtb >= 1 && data.prizeAmountEtb <= 1000000000
+        && data.pickCount is int && data.pickCount >= 1 && data.pickCount <= 10
+        && data.maxNumber is int && data.maxNumber >= data.pickCount && data.maxNumber <= 99
+        && (!('predefinedPool' in data) || (data.predefinedPool is list && data.predefinedPool.size() <= 200 && (data.predefinedPool.size() == 0 || data.predefinedPool[0] is string)))
+        && (!('soldPredefinedTickets' in data) || (data.soldPredefinedTickets is list && data.soldPredefinedTickets.size() <= 200 && (data.soldPredefinedTickets.size() == 0 || data.soldPredefinedTickets[0] is string)))
+        && data.allowedPaymentMethods is list && data.allowedPaymentMethods.size() >= 1 && data.allowedPaymentMethods.size() <= 6 && data.allowedPaymentMethods[0] is string
+        && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 500))
+        && (!('purchasingInstructions' in data) || (data.purchasingInstructions is string && data.purchasingInstructions.size() <= 300))
+        && data.minAge is int && data.minAge >= 18 && data.minAge <= 25
+        && data.jurisdiction is string && data.jurisdiction.size() >= 2 && data.jurisdiction.size() <= 80
+        && data.requireKyc is bool
+        && (!('responsiblePlayNotice' in data) || (data.responsiblePlayNotice is string && data.responsiblePlayNotice.size() <= 240))
+        && data.startDateMs is int && data.startDateMs >= 1700000000000
+        && data.closingDateMs is int && data.closingDateMs >= 1700000000000
+        && data.drawDateMs is int && data.drawDateMs >= 1700000000000
+        && data.resultPublishDateMs is int && data.resultPublishDateMs >= 1700000000000
+        && (!('completedAtMs' in data) || (data.completedAtMs is int && data.completedAtMs >= 1700000000000))
+        && data.autoDraw is bool
+        && data.status in ['DRAFT', 'UPCOMING', 'ACTIVE', 'CLOSED', 'DRAWN', 'COMPLETED', 'CANCELLED']
+        && data.winningNumbers is list && data.winningNumbers.size() <= 10
+        && (data.winningNumbers.size() == 0 || data.winningNumbers[0] is int)
+        && (!('winningPredefinedCode' in data) || (data.winningPredefinedCode is string && data.winningPredefinedCode.size() <= 32))
+        && data.ticketsSold is int && data.ticketsSold >= 0
+        && data.totalRevenueEtb is number && data.totalRevenueEtb >= 0
+        && data.winnerCount is int && data.winnerCount >= 0
+        && data.totalPayoutEtb is number && data.totalPayoutEtb >= 0
+        && data.createdBy is string && isValidId(data.createdBy)
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll([
+          'serialNumber', 'lotteryId', 'lotteryCode', 'lotteryTitle', 'mechanism', 'ownerId',
+          'buyerName', 'buyerPhone', 'numbers', 'priceEtb', 'feeEtb', 'totalAmountEtb',
+          'paymentMethod', 'paymentStatus', 'txRef', 'status', 'matchedCount', 'prizeWonEtb',
+          'drawDateMs', 'purchasedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'serialNumber', 'lotteryId', 'lotteryCode', 'lotteryTitle', 'mechanism', 'ownerId',
+          'buyerName', 'buyerPhone', 'numbers', 'predefinedTicketCode', 'priceEtb', 'feeEtb',
+          'totalAmountEtb', 'paymentMethod', 'paymentStatus', 'txRef', 'status', 'matchedCount',
+          'prizeCategory', 'prizeWonEtb', 'drawDateMs', 'purchasedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.serialNumber is string && data.serialNumber.size() >= 6 && data.serialNumber.size() <= 32 && data.serialNumber.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.lotteryId is string && isValidId(data.lotteryId)
+        && data.lotteryCode is string && data.lotteryCode.size() >= 3 && data.lotteryCode.size() <= 24 && data.lotteryCode.matches('^[A-Z0-9\\-]+$')
+        && data.lotteryTitle is string && data.lotteryTitle.size() >= 2 && data.lotteryTitle.size() <= 100
+        && data.mechanism in ['NUMBER_SELECTION', 'AUTO_GENERATED', 'PREDEFINED_TICKETS']
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && data.buyerPhone is string && data.buyerPhone.size() <= 15 && data.buyerPhone.matches('^251[79][0-9]{8}$')
+        && data.numbers is list && data.numbers.size() <= 10 && (data.numbers.size() == 0 || data.numbers[0] is int)
+        && (!('predefinedTicketCode' in data) || (data.predefinedTicketCode is string && data.predefinedTicketCode.size() <= 32))
+        && data.priceEtb is number && data.priceEtb >= 1 && data.priceEtb <= 100000
+        && data.feeEtb is number && data.feeEtb >= 0 && data.feeEtb <= 50000
+        && data.totalAmountEtb is number && data.totalAmountEtb >= 1 && data.totalAmountEtb <= 10000000
+        && data.paymentMethod in ['WALLET', 'CHAPA', 'TELEBIRR', 'CBE_BIRR', 'MANUAL_BANK', 'AGENT_CASH']
+        && data.paymentStatus in ['PENDING', 'SUBMITTED', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'FAILED', 'REFUNDED']
+        && data.txRef is string && data.txRef.size() >= 4 && data.txRef.size() <= 64 && data.txRef.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.status in ['RESERVED', 'ACTIVE', 'WON', 'LOST', 'CLAIMED', 'CANCELLED']
+        && data.matchedCount is int && data.matchedCount >= 0 && data.matchedCount <= 10
+        && (!('prizeCategory' in data) || (data.prizeCategory is string && data.prizeCategory.size() <= 60))
+        && data.prizeWonEtb is number && data.prizeWonEtb >= 0 && data.prizeWonEtb <= 1000000000
+        && data.drawDateMs is int && data.drawDateMs >= 1700000000000
+        && data.purchasedAtMs is int && data.purchasedAtMs >= 1700000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSubmission(data) {
+      return data.keys().hasAll([
+          'txRef', 'ownerId', 'customerName', 'customerPhone', 'lotteryId', 'lotteryTitle',
+          'ticketIds', 'ticketSerials', 'amountEtb', 'paymentMethod', 'status', 'submittedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'txRef', 'ownerId', 'customerName', 'customerPhone', 'lotteryId', 'lotteryTitle',
+          'ticketIds', 'ticketSerials', 'amountEtb', 'paymentMethod', 'status',
+          'evidenceRef', 'evidenceBank', 'evidenceNote', 'reviewedBy', 'reviewNote',
+          'submittedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.txRef is string && data.txRef.size() >= 4 && data.txRef.size() <= 64 && data.txRef.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
+        && data.customerPhone is string && data.customerPhone.size() <= 15 && data.customerPhone.matches('^251[79][0-9]{8}$')
+        && data.lotteryId is string && isValidId(data.lotteryId)
+        && data.lotteryTitle is string && data.lotteryTitle.size() >= 2 && data.lotteryTitle.size() <= 100
+        && data.ticketIds is list && data.ticketIds.size() >= 1 && data.ticketIds.size() <= 50 && data.ticketIds[0] is string
+        && data.ticketSerials is list && data.ticketSerials.size() >= 1 && data.ticketSerials.size() <= 50 && data.ticketSerials[0] is string
+        && data.amountEtb is number && data.amountEtb > 0 && data.amountEtb <= 10000000
+        && data.paymentMethod in ['WALLET', 'CHAPA', 'TELEBIRR', 'CBE_BIRR', 'MANUAL_BANK', 'AGENT_CASH']
+        && data.status in ['PENDING', 'SUBMITTED', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'FAILED', 'REFUNDED']
+        && (!('evidenceRef' in data) || (data.evidenceRef is string && data.evidenceRef.size() <= 120))
+        && (!('evidenceBank' in data) || (data.evidenceBank is string && data.evidenceBank.size() <= 80))
+        && (!('evidenceNote' in data) || (data.evidenceNote is string && data.evidenceNote.size() <= 240))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240))
+        && data.submittedAtMs is int && data.submittedAtMs >= 1700000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrawRecord(data) {
+      return data.keys().hasAll([
+          'lotteryId', 'lotteryCode', 'lotteryTitle', 'winningNumbers', 'drawMethod',
+          'triggerMode', 'executedBy', 'totalTicketsEvaluated', 'winnerCount',
+          'totalRevenueEtb', 'totalPayoutEtb', 'verificationHash', 'drawnAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'lotteryId', 'lotteryCode', 'lotteryTitle', 'winningNumbers', 'winningPredefinedCode',
+          'drawMethod', 'triggerMode', 'executedBy', 'executedByName', 'totalTicketsEvaluated',
+          'winnerCount', 'totalRevenueEtb', 'totalPayoutEtb', 'verificationHash', 'drawnAtMs', 'createdAt'
+        ])
+        && data.lotteryId is string && isValidId(data.lotteryId)
+        && data.lotteryCode is string && data.lotteryCode.size() >= 3 && data.lotteryCode.size() <= 24 && data.lotteryCode.matches('^[A-Z0-9\\-]+$')
+        && data.lotteryTitle is string && data.lotteryTitle.size() >= 2 && data.lotteryTitle.size() <= 100
+        && data.winningNumbers is list && data.winningNumbers.size() <= 10 && (data.winningNumbers.size() == 0 || data.winningNumbers[0] is int)
+        && (!('winningPredefinedCode' in data) || (data.winningPredefinedCode is string && data.winningPredefinedCode.size() <= 32))
+        && data.drawMethod in ['CRYPTO_RANDOM', 'OPERATOR_MANUAL_ENTRY', 'PREDEFINED_POOL_DRAW']
+        && data.triggerMode in ['AUTO_SCHEDULED', 'MANUAL_OPERATOR']
+        && data.executedBy is string && isValidId(data.executedBy)
+        && (!('executedByName' in data) || (data.executedByName is string && data.executedByName.size() <= 80))
+        && data.totalTicketsEvaluated is int && data.totalTicketsEvaluated >= 0
+        && data.winnerCount is int && data.winnerCount >= 0
+        && data.totalRevenueEtb is number && data.totalRevenueEtb >= 0
+        && data.totalPayoutEtb is number && data.totalPayoutEtb >= 0
+        && data.verificationHash is string && data.verificationHash.size() >= 8 && data.verificationHash.size() <= 128
+        && data.drawnAtMs is int && data.drawnAtMs >= 1700000000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWinnerClaim(data) {
+      return data.keys().hasAll([
+          'ticketId', 'ticketSerial', 'lotteryId', 'lotteryTitle', 'ownerId', 'winnerName',
+          'winnerPhone', 'winningNumbers', 'matchedCount', 'prizeCategory', 'prizeAmountEtb',
+          'winnerStatus', 'payoutStatus', 'wonAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketId', 'ticketSerial', 'lotteryId', 'lotteryTitle', 'ownerId', 'winnerName',
+          'winnerPhone', 'winningNumbers', 'matchedCount', 'prizeCategory', 'prizeAmountEtb',
+          'winnerStatus', 'payoutStatus', 'claimFullName', 'claimIdNumber', 'claimPayoutMethod',
+          'claimBankOrProvider', 'claimAccountHolder', 'claimAccountNumber', 'claimDocRef',
+          'payoutTxRef', 'payoutEvidenceRef', 'adminNote', 'processedBy', 'wonAtMs', 'paidAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ticketId is string && isValidId(data.ticketId)
+        && data.ticketSerial is string && data.ticketSerial.size() >= 6 && data.ticketSerial.size() <= 32 && data.ticketSerial.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.lotteryId is string && isValidId(data.lotteryId)
+        && data.lotteryTitle is string && data.lotteryTitle.size() >= 2 && data.lotteryTitle.size() <= 100
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 80
+        && data.winnerPhone is string && data.winnerPhone.size() <= 15 && data.winnerPhone.matches('^251[79][0-9]{8}$')
+        && data.winningNumbers is list && data.winningNumbers.size() <= 10 && (data.winningNumbers.size() == 0 || data.winningNumbers[0] is int)
+        && data.matchedCount is int && data.matchedCount >= 0 && data.matchedCount <= 10
+        && data.prizeCategory is string && data.prizeCategory.size() >= 1 && data.prizeCategory.size() <= 60
+        && data.prizeAmountEtb is number && data.prizeAmountEtb > 0 && data.prizeAmountEtb <= 1000000000
+        && data.winnerStatus in ['IDENTIFIED', 'NOTIFICATION_SENT', 'CLAIM_PENDING', 'CLAIM_SUBMITTED', 'UNDER_VERIFICATION', 'VERIFIED', 'REJECTED']
+        && data.payoutStatus in ['PENDING', 'PROCESSING', 'PAID', 'FAILED', 'REJECTED']
+        && (!('claimFullName' in data) || (data.claimFullName is string && data.claimFullName.size() <= 80))
+        && (!('claimIdNumber' in data) || (data.claimIdNumber is string && data.claimIdNumber.size() <= 40))
+        && (!('claimPayoutMethod' in data) || (data.claimPayoutMethod is string && data.claimPayoutMethod.size() <= 40))
+        && (!('claimBankOrProvider' in data) || (data.claimBankOrProvider is string && data.claimBankOrProvider.size() <= 80))
+        && (!('claimAccountHolder' in data) || (data.claimAccountHolder is string && data.claimAccountHolder.size() <= 80))
+        && (!('claimAccountNumber' in data) || (data.claimAccountNumber is string && data.claimAccountNumber.size() <= 40))
+        && (!('claimDocRef' in data) || (data.claimDocRef is string && data.claimDocRef.size() <= 120))
+        && (!('payoutTxRef' in data) || (data.payoutTxRef is string && data.payoutTxRef.size() <= 64))
+        && (!('payoutEvidenceRef' in data) || (data.payoutEvidenceRef is string && data.payoutEvidenceRef.size() <= 120))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 240))
+        && (!('processedBy' in data) || (data.processedBy is string && data.processedBy.size() <= 128))
+        && data.wonAtMs is int && data.wonAtMs >= 1700000000000
+        && (!('paidAtMs' in data) || (data.paidAtMs is int && data.paidAtMs >= 1700000000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicWinner(data) {
+      return data.keys().hasAll([
+          'ticketId', 'ticketSerial', 'lotteryId', 'lotteryCode', 'lotteryTitle',
+          'winnerName', 'numbers', 'matchedCount', 'prizeCategory', 'prizeAmountEtb',
+          'payoutStatus', 'wonAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketId', 'ticketSerial', 'lotteryId', 'lotteryCode', 'lotteryTitle',
+          'winnerName', 'numbers', 'predefinedTicketCode', 'matchedCount', 'prizeCategory',
+          'prizeAmountEtb', 'payoutStatus', 'wonAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketId is string && isValidId(data.ticketId)
+        && data.ticketSerial is string && data.ticketSerial.size() >= 6 && data.ticketSerial.size() <= 32 && data.ticketSerial.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.lotteryId is string && isValidId(data.lotteryId)
+        && data.lotteryCode is string && data.lotteryCode.size() >= 3 && data.lotteryCode.size() <= 24 && data.lotteryCode.matches('^[A-Z0-9\\-]+$')
+        && data.lotteryTitle is string && data.lotteryTitle.size() >= 2 && data.lotteryTitle.size() <= 100
+        && data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 80
+        && data.numbers is list && data.numbers.size() <= 10 && (data.numbers.size() == 0 || data.numbers[0] is int)
+        && (!('predefinedTicketCode' in data) || (data.predefinedTicketCode is string && data.predefinedTicketCode.size() <= 32))
+        && data.matchedCount is int && data.matchedCount >= 0 && data.matchedCount <= 10
+        && data.prizeCategory is string && data.prizeCategory.size() >= 1 && data.prizeCategory.size() <= 60
+        && data.prizeAmountEtb is number && data.prizeAmountEtb > 0 && data.prizeAmountEtb <= 1000000000
+        && data.payoutStatus in ['PENDING', 'PROCESSING', 'PAID', 'FAILED', 'REJECTED']
+        && data.wonAtMs is int && data.wonAtMs >= 1700000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientUid', 'channel', 'eventType', 'title', 'message',
+          'deliveryStatus', 'read', 'createdAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'recipientUid', 'recipientPhone', 'channel', 'eventType', 'title', 'message',
+          'deliveryStatus', 'read', 'relatedLotteryId', 'relatedTicketId', 'createdAtMs', 'createdAt'
+        ])
+        && data.recipientUid is string && isValidId(data.recipientUid)
+        && (!('recipientPhone' in data) || (data.recipientPhone is string && data.recipientPhone.size() <= 20))
+        && data.channel in ['SMS', 'IN_APP', 'PUSH', 'WEB']
+        && data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 48
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && data.deliveryStatus in ['SENT', 'DELIVERED', 'FAILED']
+        && data.read is bool
+        && (!('relatedLotteryId' in data) || (data.relatedLotteryId is string && data.relatedLotteryId.size() <= 128))
+        && (!('relatedTicketId' in data) || (data.relatedTicketId is string && data.relatedTicketId.size() <= 128))
+        && data.createdAtMs is int && data.createdAtMs >= 1700000000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'txRef', 'ownerId', 'type', 'channel', 'amountEtb',
+          'phone', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'txRef', 'ownerId', 'lotteryId', 'lotteryTitle', 'ticketNumbersText',
+          'type', 'channel', 'amountEtb', 'phone', 'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.txRef is string && data.txRef.size() >= 4 && data.txRef.size() <= 64 && data.txRef.matches('^DLS-[A-Z0-9\\-]+$')
+        && data.ownerId is string && isValidId(data.ownerId)
+        && (!('lotteryId' in data) || (data.lotteryId is string && isValidId(data.lotteryId)))
+        && (!('lotteryTitle' in data) || (data.lotteryTitle is string && data.lotteryTitle.size() <= 100))
+        && (!('ticketNumbersText' in data) || (data.ticketNumbersText is string && data.ticketNumbersText.size() <= 120))
+        && data.type in ['TICKET_SALE', 'WALLET_TOPUP', 'PRIZE_PAYOUT']
+        && data.channel in ['WALLET', 'CHAPA', 'TELEBIRR', 'CBE_BIRR', 'MANUAL_BANK', 'AGENT_CASH', 'DLS_TREASURY']
+        && data.amountEtb is number && data.amountEtb > 0 && data.amountEtb <= 1000000000
+        && data.phone is string && data.phone.size() <= 15 && data.phone.matches('^(251[79][0-9]{8}|SYSTEM)$')
+        && data.status in ['PENDING', 'PAID', 'FAILED', 'REJECTED']
+        && (!('createdAtMs' in data) || (data.createdAtMs is int && data.createdAtMs >= 1700000000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'action', 'targetType', 'targetId',
+          'summary', 'timestampMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorName', 'action', 'targetType', 'targetId',
+          'summary', 'timestampMs', 'createdAt'
+        ])
+        && data.actorUid is string && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 64
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 320
+        && data.timestampMs is int && data.timestampMs >= 1700000000000
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'PLAYER' || isAdmin());
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserPublic(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ageVerified', 'updatedAt'])
+            && incoming().role == existing().role
+          )
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isAdmin();
+
+        allow create: if isValidId(userId)
+          && docId == 'info'
+          && (isOwner(userId) || isAdmin())
+          && isValidUserPrivate(incoming(), userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdmin() || (incoming().kycStatus == 'UNVERIFIED' && incoming().walletBalanceEtb == 0));
+
+        allow update: if isValidId(userId)
+          && docId == 'info'
+          && isVerifiedUser()
+          && isValidUserPrivate(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId) && (
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'kycStatus', 'kycIdNumber', 'updatedAt'])
+                  && incoming().kycStatus in ['UNVERIFIED', 'PENDING']
+                ) ||
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['walletBalanceEtb', 'updatedAt'])
+                  && incoming().walletBalanceEtb <= existing().walletBalanceEtb
+                )
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    match /lotteries/{lotteryId} {
+      allow get: if isValidId(lotteryId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.status in ['DRAFT', 'UPCOMING', 'ACTIVE', 'OPEN', 'CLOSED', 'DRAWN', 'COMPLETED', 'CANCELLED'];
+
+      allow create: if isValidId(lotteryId)
+        && isAdmin()
+        && isValidLottery(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(lotteryId)
+        && isVerifiedUser()
+        && isValidLottery(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status in ['ACTIVE', 'OPEN']
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ticketsSold', 'totalRevenueEtb', 'soldPredefinedTickets', 'updatedAt'])
+            && incoming().ticketsSold >= existing().ticketsSold
+            && incoming().totalRevenueEtb >= existing().totalRevenueEtb
+          )
+        );
+
+      allow delete: if isValidId(lotteryId) && isAdmin();
+    }
+
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(ticketId)
+        && isVerifiedUser()
+        && isValidTicket(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().matchedCount == 0
+        && incoming().prizeWonEtb == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().status in ['ACTIVE', 'RESERVED'])
+        && existsAfter(/databases/$(database)/documents/lotteries/$(incoming().lotteryId))
+        && getAfter(/databases/$(database)/documents/lotteries/$(incoming().lotteryId)).data.status in ['ACTIVE', 'OPEN'];
+
+      allow update: if isValidId(ticketId)
+        && isVerifiedUser()
+        && isValidTicket(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().lotteryId == existing().lotteryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'WON'
+            && incoming().status == 'CLAIMED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidPaymentSubmission(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().ownerId == request.auth.uid
+            && (
+              (incoming().paymentMethod in ['CHAPA', 'TELEBIRR', 'CBE_BIRR', 'WALLET'] && incoming().status in ['PENDING', 'VERIFIED']) ||
+              (incoming().paymentMethod in ['MANUAL_BANK', 'AGENT_CASH'] && incoming().status in ['PENDING', 'SUBMITTED', 'UNDER_REVIEW'])
+            )
+          )
+        );
+
+      allow update: if isValidId(paymentId)
+        && isVerifiedUser()
+        && isValidPaymentSubmission(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status in ['PENDING', 'SUBMITTED']
+            && incoming().status == 'SUBMITTED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'evidenceRef', 'evidenceBank', 'evidenceNote', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /draws/{drawId} {
+      allow get: if isValidId(drawId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.triggerMode in ['AUTO_SCHEDULED', 'MANUAL_OPERATOR'];
+
+      allow create: if isValidId(drawId)
+        && isAdmin()
+        && isValidDrawRecord(incoming())
+        && incoming().executedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/lotteries/$(incoming().lotteryId));
+
+      allow update, delete: if false;
+    }
+
+    match /winnerClaims/{claimId} {
+      allow get: if isValidId(claimId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(claimId)
+        && isAdmin()
+        && isValidWinnerClaim(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidWinnerClaim(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().ticketId == existing().ticketId
+        && incoming().lotteryId == existing().lotteryId
+        && incoming().prizeAmountEtb == existing().prizeAmountEtb
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().winnerStatus in ['IDENTIFIED', 'NOTIFICATION_SENT', 'CLAIM_PENDING', 'CLAIM_SUBMITTED']
+            && incoming().winnerStatus == 'CLAIM_SUBMITTED'
+            && incoming().payoutStatus == existing().payoutStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'winnerStatus', 'claimFullName', 'claimIdNumber', 'claimPayoutMethod',
+              'claimBankOrProvider', 'claimAccountHolder', 'claimAccountNumber',
+              'claimDocRef', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /publicWinners/{winnerId} {
+      allow get: if isValidId(winnerId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.prizeAmountEtb > 0;
+
+      allow create: if isValidId(winnerId)
+        && isAdmin()
+        && isValidPublicWinner(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(winnerId)
+        && isAdmin()
+        && isValidPublicWinner(incoming())
+        && incoming().ticketId == existing().ticketId
+        && incoming().lotteryId == existing().lotteryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(notifId)
+        && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || incoming().recipientUid == request.auth.uid);
+
+      allow update: if isValidId(notifId)
+        && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().recipientUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidTransaction(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().ownerId == request.auth.uid
+            && incoming().type == 'TICKET_SALE'
+            && incoming().status in ['PENDING', 'PAID']
+          )
+        );
+
+      allow update: if isValidId(txId)
+        && isAdmin()
+        && isValidTransaction(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
