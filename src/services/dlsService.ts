@@ -578,6 +578,7 @@ export async function submitLotteryPurchase(params: {
 }): Promise<{
   ticketIds: string[];
   ticketSerials: string[];
+  resolvedEntries: Array<{ numbers: number[]; predefinedCode?: string }>;
   txRef: string;
   paymentStatus: 'VERIFIED' | 'SUBMITTED';
 }> {
@@ -875,7 +876,7 @@ export async function submitLotteryPurchase(params: {
       }
     });
 
-    return { ticketIds, ticketSerials, txRef, paymentStatus };
+    return { ticketIds, ticketSerials, resolvedEntries, txRef, paymentStatus };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error) {
       handleFirestoreError(error, OperationType.WRITE, `payments/${paymentId}`);

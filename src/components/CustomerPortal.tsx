@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
   Bell,
+  ChevronLeft,
   ChevronRight,
   Clock,
   CreditCard,
+  Download,
   Home,
   Receipt,
   Search,
@@ -13,6 +15,7 @@ import {
   User as UserIcon,
   Wallet,
 } from 'lucide-react';
+import { getLotteryArtwork, SUPPORT_PROMO_SLIDES } from '../lib/lotteryMedia';
 import { formatEtb, formatEthiopianPhoneDisplay } from '../lib/phone';
 import { markNotificationRead, submitWinnerClaimForm } from '../services/dlsService';
 import {
@@ -65,6 +68,38 @@ function formatRemaining(targetMs: number, nowMs: number): string {
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function LotteryBannerImage({
+  src,
+  alt,
+  fallbackGradient,
+  className = '',
+}: {
+  src: string;
+  alt: string;
+  fallbackGradient: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !src) {
+    return (
+      <div
+        className={`w-full h-full bg-gradient-to-br ${fallbackGradient} flex items-center justify-center ${className}`}
+      >
+        <Award className="w-8 h-8 text-white/75" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`w-full h-full object-cover ${className}`}
+    />
+  );
+}
+
 export function CustomerPortal({
   userId,
   isAdmin,
@@ -88,8 +123,14 @@ export function CustomerPortal({
   const [ticketFilterStatus, setTicketFilterStatus] = useState<'ALL' | 'ACTIVE' | 'WON' | 'LOST'>('ALL');
   const [ticketSearch, setTicketSearch] = useState('');
 
+  // Hero support slide carousel state
+  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+
   // Results & All Winners filters
   const [resultsViewMode, setResultsViewMode] = useState<'BY_DRAW' | 'ALL_WINNERS'>('BY_DRAW');
+  const [selectedResultLotteryId, setSelectedResultLotteryId] = useState<string>('ALL');
+  const [expandedResultDrawId, setExpandedResultDrawId] = useState<string | null>(null);
   const [winnerSearch, setWinnerSearch] = useState('');
 
   // Claim form modal state
@@ -138,22 +179,71 @@ export function CustomerPortal({
     [claims, userId]
   );
 
+  const resultLotteries = useMemo(() => {
+    const map = new Map<string, { lotteryId: string; lotteryTitle: string; lotteryCode: string }>();
+    draws.forEach((d) => {
+      if (!map.has(d.lotteryId)) {
+        map.set(d.lotteryId, {
+          lotteryId: d.lotteryId,
+          lotteryTitle: d.lotteryTitle,
+          lotteryCode: d.lotteryCode,
+        });
+      }
+    });
+    publicWinners.forEach((w) => {
+      if (!map.has(w.lotteryId)) {
+        map.set(w.lotteryId, {
+          lotteryId: w.lotteryId,
+          lotteryTitle: w.lotteryTitle,
+          lotteryCode: w.lotteryCode,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [draws, publicWinners]);
+
   const filteredPublicWinners = useMemo(() => {
     const q = winnerSearch.trim().toLowerCase();
     const sorted = [...publicWinners].sort(
       (a, b) => b.wonAtMs - a.wonAtMs || b.prizeAmountEtb - a.prizeAmountEtb
     );
-    if (!q) return sorted;
-    return sorted.filter(
-      (w) =>
+    return sorted.filter((w) => {
+      if (selectedResultLotteryId !== 'ALL' && w.lotteryId !== selectedResultLotteryId) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         w.winnerName.toLowerCase().includes(q) ||
         w.ticketSerial.toLowerCase().includes(q) ||
         w.lotteryTitle.toLowerCase().includes(q) ||
         w.lotteryCode.toLowerCase().includes(q) ||
         w.prizeCategory.toLowerCase().includes(q) ||
         (w.predefinedTicketCode || '').toLowerCase().includes(q)
-    );
-  }, [publicWinners, winnerSearch]);
+      );
+    });
+  }, [publicWinners, winnerSearch, selectedResultLotteryId]);
+
+  const filteredDraws = useMemo(() => {
+    const q = winnerSearch.trim().toLowerCase();
+    return draws.filter((d) => {
+      if (selectedResultLotteryId !== 'ALL' && d.lotteryId !== selectedResultLotteryId) {
+        return false;
+      }
+      if (!q) return true;
+      const matchesDraw =
+        d.lotteryTitle.toLowerCase().includes(q) ||
+        d.lotteryCode.toLowerCase().includes(q);
+      const matchesWinner = publicWinners.some(
+        (w) =>
+          w.lotteryId === d.lotteryId &&
+          (w.winnerName.toLowerCase().includes(q) ||
+            w.ticketSerial.toLowerCase().includes(q) ||
+            w.prizeCategory.toLowerCase().includes(q) ||
+            (w.predefinedTicketCode || '').toLowerCase().includes(q))
+      );
+      return matchesDraw || matchesWinner;
+    });
+  }, [draws, publicWinners, selectedResultLotteryId, winnerSearch]);
 
   const unreadNotifications = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -209,6 +299,31 @@ export function CustomerPortal({
     }
   };
 
+  const downloadTicketReceipt = (t: Ticket) => {
+    const numbersLabel = t.predefinedTicketCode
+      ? `Predefined Code ${t.predefinedTicketCode}`
+      : t.numbers.map((n) => String(n).padStart(2, '0')).join(' · ');
+    const text = [
+      'DLS — DIGITAL LOTTERY SYSTEM RECEIPT',
+      `Transaction Ref: ${t.txRef}`,
+      `Ticket Serial: ${t.serialNumber}`,
+      `Lottery: ${t.lotteryTitle} (${t.lotteryCode})`,
+      `Lottery Numbers: ${numbersLabel}`,
+      `Buyer: ${t.buyerName} (${formatEthiopianPhoneDisplay(t.buyerPhone)})`,
+      `Payment Method: ${t.paymentMethod} (${t.paymentStatus})`,
+      `Total Paid: ${formatEtb(t.totalAmountEtb)}`,
+      `Draw Date: ${new Date(t.drawDateMs).toLocaleString()}`,
+      `Purchased At: ${new Date(t.purchasedAtMs).toLocaleString()}`,
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${t.serialNumber}-receipt.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const navButtons: { id: CustomerTab; label: string; icon: typeof Home; badge?: number }[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'lotteries', label: 'Lotteries', icon: TicketIcon },
@@ -222,10 +337,58 @@ export function CustomerPortal({
 
   const openClaimsCount = myClaims.filter((c) => c.payoutStatus !== 'PAID').length;
   const activeTicketCount = myTickets.filter((t) => t.status === 'ACTIVE').length;
-  const primaryActiveLottery = useMemo(
-    () => visibleLotteries.find((l) => l.status === 'ACTIVE' && l.closingDateMs > nowMs) || null,
-    [visibleLotteries, nowMs]
-  );
+
+  const heroSlides = useMemo(() => {
+    const activeOnes = visibleLotteries
+      .filter((l) => l.status === 'ACTIVE' && l.closingDateMs > nowMs)
+      .slice(0, 3);
+
+    const lotterySlides = activeOnes.map((lot) => {
+      const art = getLotteryArtwork(lot);
+      return {
+        id: `hero-lot-${lot.id}`,
+        kicker: `Active Draw · ${lot.code}`,
+        headline: lot.title,
+        subtitle: `Grand Prize ${formatEtb(lot.prizeAmountEtb)} · Closes in ${formatRemaining(
+          lot.closingDateMs,
+          nowMs
+        )}`,
+        imageSrc: art.imageSrc,
+        fallbackGradient: art.fallbackGradient,
+        actionLabel: `Buy Ticket · ${formatEtb(lot.ticketPriceEtb)}`,
+        lottery: lot,
+        actionTab: null as CustomerTab | null,
+      };
+    });
+
+    const promoSlides = SUPPORT_PROMO_SLIDES.map((s) => ({
+      id: s.id,
+      kicker: s.kicker,
+      headline: s.headline,
+      subtitle: s.subtitle,
+      imageSrc: s.imageSrc,
+      fallbackGradient: s.fallbackGradient,
+      actionLabel: s.actionLabel,
+      lottery: null as Lottery | null,
+      actionTab: s.actionTab as CustomerTab,
+    }));
+
+    return [...lotterySlides, ...promoSlides].slice(0, 5);
+  }, [visibleLotteries, nowMs]);
+
+  useEffect(() => {
+    if (heroSlideIndex >= heroSlides.length && heroSlides.length > 0) {
+      setHeroSlideIndex(0);
+    }
+  }, [heroSlideIndex, heroSlides.length]);
+
+  useEffect(() => {
+    if (tab !== 'home' || heroPaused || heroSlides.length <= 1) return;
+    const timer = setInterval(() => {
+      setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [tab, heroPaused, heroSlides.length]);
 
   const mobilePageTitleMap: Record<CustomerTab, string> = {
     home: 'DLS Mobile',
@@ -336,40 +499,147 @@ export function CustomerPortal({
       <div className={mobileFramePreview ? 'p-4 flex-1 overflow-y-auto space-y-5' : 'space-y-6'}>
         {/* HOME / DISCOVERY */}
         {(tab === 'home' || tab === 'lotteries') && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             {tab === 'home' && (
               <>
-                {/* Mobile-Optimized Crisp Next Draw Card & Quick Access */}
-                <div className={mobileFramePreview ? 'space-y-4' : 'space-y-4 md:hidden'}>
-                  {primaryActiveLottery && (
-                    <section className="bg-slate-900 text-white rounded-2xl p-5 space-y-4">
-                      <div className="space-y-1">
-                        <p className="text-xs font-mono text-blue-300">
-                          Next Featured Draw · {primaryActiveLottery.code}
-                        </p>
-                        <h2 className="font-display text-lg font-bold tracking-tight">
-                          {primaryActiveLottery.title}
-                        </h2>
-                        <p className="font-mono text-2xl font-bold text-white tabular-nums">
-                          {formatEtb(primaryActiveLottery.prizeAmountEtb)}
-                        </p>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 pt-1">
-                        <span className="text-xs font-mono text-slate-300 tabular-nums">
-                          Closes in {formatRemaining(primaryActiveLottery.closingDateMs, nowMs)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPurchasingLottery(primaryActiveLottery)}
-                          className="px-4 h-11 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl whitespace-nowrap cursor-pointer"
+                {/* Motion Slide Image Header for Lottery Support (Responsive Web & Mobile) */}
+                {heroSlides.length > 0 && (
+                  <section
+                    onMouseEnter={() => setHeroPaused(true)}
+                    onMouseLeave={() => setHeroPaused(false)}
+                    className={`relative rounded-2xl overflow-hidden bg-slate-950 text-white border border-slate-800 ${
+                      mobileFramePreview ? 'h-[245px]' : 'h-[240px] sm:h-[270px] md:h-[310px]'
+                    }`}
+                  >
+                    {heroSlides.map((slide, idx) => {
+                      const isCurrent = idx === heroSlideIndex;
+                      return (
+                        <div
+                          key={slide.id}
+                          aria-hidden={!isCurrent}
+                          className={`absolute inset-0 transition-all duration-700 ease-out ${
+                            isCurrent
+                              ? 'opacity-100 scale-100 pointer-events-auto z-10'
+                              : 'opacity-0 scale-105 pointer-events-none z-0'
+                          }`}
                         >
-                          Buy · {formatEtb(primaryActiveLottery.ticketPriceEtb)}
-                        </button>
-                      </div>
-                    </section>
-                  )}
+                          <LotteryBannerImage
+                            src={slide.imageSrc}
+                            alt={slide.headline}
+                            fallbackGradient={slide.fallbackGradient}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/75 to-slate-950/35" />
 
-                  {/* Quick Tap Navigation Rows for Secondary Mobile Flows */}
+                          <div
+                            className={`relative z-10 h-full flex flex-col justify-between ${
+                              mobileFramePreview ? 'p-5' : 'p-5 sm:p-7 md:p-8'
+                            }`}
+                          >
+                            <div className="max-w-xl space-y-2">
+                              <p className="text-xs font-mono text-amber-300">{slide.kicker}</p>
+                              <h1
+                                className={`font-display font-bold tracking-tight text-balance leading-tight ${
+                                  mobileFramePreview
+                                    ? 'text-lg'
+                                    : 'text-xl sm:text-2xl md:text-3xl'
+                                }`}
+                              >
+                                {slide.headline}
+                              </h1>
+                              <p className="text-xs sm:text-sm text-slate-200 line-clamp-2 max-w-lg">
+                                {slide.subtitle}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-3 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (slide.lottery) {
+                                    setPurchasingLottery(slide.lottery);
+                                  } else if (slide.actionTab) {
+                                    setTab(slide.actionTab);
+                                  }
+                                }}
+                                className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl whitespace-nowrap cursor-pointer transition-colors"
+                              >
+                                {slide.actionLabel}
+                              </button>
+
+                              {!mobileFramePreview && (
+                                <div className="hidden md:flex items-center gap-5 text-xs font-mono tabular-nums text-slate-200 pr-24">
+                                  <span>
+                                    Active Tickets:{' '}
+                                    <strong className="text-white">{activeTicketCount}</strong>
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    Open Claims:{' '}
+                                    <strong className="text-emerald-300">{openClaimsCount}</strong>
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Slide Arrows & Progress Selectors */}
+                    {heroSlides.length > 1 && (
+                      <>
+                        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHeroSlideIndex(
+                                (prev) => (prev - 1 + heroSlides.length) % heroSlides.length
+                              )
+                            }
+                            aria-label="Previous slide"
+                            className="w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 text-white border border-white/20 flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHeroSlideIndex((prev) => (prev + 1) % heroSlides.length)
+                            }
+                            aria-label="Next slide"
+                            className="w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 text-white border border-white/20 flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="absolute bottom-2 left-5 sm:left-7 md:left-8 z-20 flex items-center gap-1.5">
+                          {heroSlides.map((s, idx) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              aria-label={`Show slide ${idx + 1}`}
+                              onClick={() => setHeroSlideIndex(idx)}
+                              className="py-2 cursor-pointer"
+                            >
+                              <span
+                                className={`block h-1.5 rounded-full transition-all ${
+                                  idx === heroSlideIndex
+                                    ? 'w-7 bg-amber-400'
+                                    : 'w-2.5 bg-white/40 hover:bg-white/70'
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                )}
+
+                {/* Quick Tap Navigation Rows for Secondary Mobile Flows */}
+                <div className={mobileFramePreview ? 'space-y-4' : 'space-y-4 md:hidden'}>
                   <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
                     <button
                       type="button"
@@ -412,52 +682,17 @@ export function CustomerPortal({
                     </button>
                   </div>
                 </div>
-
-                {/* Desktop Hero Banner */}
-                <section
-                  className={
-                    mobileFramePreview
-                      ? 'hidden'
-                      : 'hidden md:flex bg-slate-900 text-white rounded-2xl p-6 flex-row items-center justify-between gap-6'
-                  }
-                >
-                  <div className="space-y-2 max-w-xl">
-                    <p className="text-xs font-medium text-blue-300">
-                      DLS Customer Web Portal
-                    </p>
-                    <h1 className="font-display text-2xl font-bold tracking-tight">
-                      Play licensed Ethiopian digital lotteries with instant ticket verification.
-                    </h1>
-                    <p className="text-xs text-slate-300">
-                      Choose your own numbers, let the system auto-generate, or pick predefined serial tickets. Pay via Chapa, Telebirr, CBE Birr, or Manual Bank transfer.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4 shrink-0 text-xs">
-                    <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
-                      <p className="text-slate-400">My Active Tickets</p>
-                      <p className="font-mono text-xl font-bold tabular-nums mt-1">
-                        {activeTicketCount}
-                      </p>
-                    </div>
-                    <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
-                      <p className="text-slate-400">Open Claims</p>
-                      <p className="font-mono text-xl font-bold tabular-nums mt-1 text-emerald-400">
-                        {openClaimsCount}
-                      </p>
-                    </div>
-                  </div>
-                </section>
               </>
             )}
 
-            {/* Lottery Cards Grid (Clean title-first layout without status label above lottery) */}
+            {/* Attractive Visual Lottery Cards Grid */}
             {visibleLotteries.length === 0 ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
                 No lottery programs are available right now. Check back soon for the next draw.
               </div>
             ) : (
               <div
-                className={`grid gap-4 ${
+                className={`grid gap-5 ${
                   mobileFramePreview ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
                 }`}
               >
@@ -474,53 +709,68 @@ export function CustomerPortal({
                       : lot.mechanism === 'AUTO_GENERATED'
                       ? `Auto-picked ${lot.pickCount} numbers (1–${lot.maxNumber})`
                       : 'Choose a pre-printed ticket code';
+                  const artwork = getLotteryArtwork(lot);
 
                   return (
                     <article
                       key={lot.id}
-                      className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                      className="group bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-blue-300 hover:shadow-md transition-all"
                     >
-                      <div className="space-y-2.5">
-                        <div>
-                          <h3 className="font-display text-base font-bold text-slate-900 leading-snug">
-                            {lot.title}
-                          </h3>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            <span className="font-mono font-medium text-slate-700">{lot.code}</span>
-                            {lot.amharicTitle ? ` · ${lot.amharicTitle}` : ''}
-                          </p>
-                        </div>
-
-                        <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                          <p className="font-mono text-2xl font-bold text-blue-700 tabular-nums">
-                            {formatEtb(lot.prizeAmountEtb)}
-                          </p>
-                          <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
-                            {formatEtb(lot.ticketPriceEtb)} / ticket
-                          </span>
-                        </div>
-
-                        <div className="text-xs text-slate-600 space-y-1">
-                          <p>{howToPlayText}</p>
-                          {availPoolCount !== null && (
-                            <p className="font-mono tabular-nums text-emerald-700">
-                              {availPoolCount} predefined tickets remaining
+                      <div>
+                        <div className="relative aspect-[16/9] overflow-hidden bg-slate-900">
+                          <LotteryBannerImage
+                            src={artwork.imageSrc}
+                            alt={lot.title}
+                            fallbackGradient={artwork.fallbackGradient}
+                            className="group-hover:scale-[1.03] transition-transform duration-500"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent" />
+                          <div className="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-2 text-white">
+                            <div>
+                              <p className="text-[11px] text-amber-300 font-medium">Grand Prize</p>
+                              <p className="font-mono text-xl font-bold tabular-nums leading-tight">
+                                {formatEtb(lot.prizeAmountEtb)}
+                              </p>
+                            </div>
+                            <p className="font-mono text-xs font-semibold text-white/95 tabular-nums">
+                              {formatEtb(lot.ticketPriceEtb)} / ticket
                             </p>
-                          )}
-                          <p className="flex items-center gap-1.5 font-mono tabular-nums text-slate-500">
-                            <Clock className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {isResultsReady
-                                ? `Drawn ${new Date(lot.drawDateMs).toLocaleDateString()}`
-                                : lot.status === 'UPCOMING'
-                                ? `Opens ${new Date(lot.startDateMs).toLocaleDateString()}`
-                                : `Closes in ${formatRemaining(lot.closingDateMs, nowMs)}`}
-                            </span>
-                          </p>
+                          </div>
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-2.5">
+                          <div>
+                            <h3 className="font-display text-base font-bold text-slate-900 leading-snug">
+                              {lot.title}
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              <span className="font-mono font-medium text-slate-700">{lot.code}</span>
+                              {lot.amharicTitle ? ` · ${lot.amharicTitle}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="text-xs text-slate-600 space-y-1">
+                            <p>{howToPlayText}</p>
+                            {availPoolCount !== null && (
+                              <p className="font-mono tabular-nums text-emerald-700">
+                                {availPoolCount} predefined tickets remaining
+                              </p>
+                            )}
+                            <p className="flex items-center gap-1.5 font-mono tabular-nums text-slate-500">
+                              <Clock className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {isResultsReady
+                                  ? `Drawn ${new Date(lot.drawDateMs).toLocaleDateString()}`
+                                  : lot.status === 'UPCOMING'
+                                  ? `Opens ${new Date(lot.startDateMs).toLocaleDateString()}`
+                                  : `Closes in ${formatRemaining(lot.closingDateMs, nowMs)}`}
+                              </span>
+                            </p>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
+                      <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3 border-t border-slate-100 flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setDetailLottery(lot)}
@@ -539,8 +789,14 @@ export function CustomerPortal({
                         ) : isResultsReady ? (
                           <button
                             type="button"
-                            onClick={() => setTab('results')}
-                            className="flex-1 min-h-[44px] py-2 px-3 text-xs font-medium text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                            onClick={() => {
+                              setSelectedResultLotteryId(lot.id);
+                              setResultsViewMode('BY_DRAW');
+                              const matchingDraw = draws.find((d) => d.lotteryId === lot.id);
+                              setExpandedResultDrawId(matchingDraw ? matchingDraw.id : null);
+                              setTab('results');
+                            }}
+                            className="flex-1 min-h-[44px] py-2 px-3 text-xs font-semibold text-white bg-amber-600 rounded-xl hover:bg-amber-700 cursor-pointer"
                           >
                             View Results
                           </button>
@@ -673,6 +929,14 @@ export function CustomerPortal({
                             {formatEtb(t.prizeWonEtb)}
                           </p>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => downloadTicketReceipt(t)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Download Receipt</span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -683,310 +947,487 @@ export function CustomerPortal({
         )}
 
         {/* OFFICIAL LOTTERY RESULTS & ALL WINNERS */}
-        {tab === 'results' && (
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-slate-900">
-                  Official Published Lottery Results &amp; Winners
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  View official winning numbers, check your tickets, and browse all draw winners.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={winnerSearch}
-                    onChange={(e) => setWinnerSearch(e.target.value)}
-                    placeholder="Search winner, ticket, or draw..."
-                    className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-56"
-                  />
-                </div>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setResultsViewMode('BY_DRAW')}
-                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                      resultsViewMode === 'BY_DRAW'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    By Draw ({draws.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResultsViewMode('ALL_WINNERS')}
-                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                      resultsViewMode === 'ALL_WINNERS'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    All Winners ({publicWinners.length})
-                  </button>
-                </div>
-              </div>
-            </div>
+        {tab === 'results' && (() => {
+          const selectedDraw =
+            filteredDraws.find((d) => d.id === expandedResultDrawId) ||
+            (selectedResultLotteryId !== 'ALL' ? filteredDraws[0] || null : null);
 
-            {resultsViewMode === 'ALL_WINNERS' ? (
-              filteredPublicWinners.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500">
-                  {publicWinners.length === 0
-                    ? 'No official winners have been recorded yet.'
-                    : 'No winners match your search query.'}
+          return (
+            <section className="space-y-5">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <div className="text-center space-y-1">
+                  <h2 className="font-display text-2xl font-bold text-slate-900">
+                    Results
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Click any lottery card to view its winning numbers and official winner tickets, or filter below.
+                  </p>
                 </div>
-              ) : mobileFramePreview ? (
-                <div className="divide-y divide-slate-200">
-                  {filteredPublicWinners.map((w) => (
-                    <div key={w.id} className="p-4 space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900">{w.winnerName}</span>
-                        <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                          {formatEtb(w.prizeAmountEtb)}
-                        </span>
-                      </div>
-                      <p className="font-mono text-slate-700">
-                        {w.ticketSerial} · {w.lotteryCode}
-                      </p>
-                      <p className="text-slate-500">
-                        {w.lotteryTitle} · {w.prizeCategory}
-                      </p>
-                      <div className="flex items-center justify-between text-slate-500 pt-0.5">
-                        <span className="font-mono">
-                          {w.predefinedTicketCode
-                            ? w.predefinedTicketCode
-                            : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
-                        </span>
-                        <span
-                          className={`font-semibold ${
-                            w.payoutStatus === 'PAID' ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending Payout'}
-                        </span>
-                      </div>
+
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+                    <select
+                      aria-label="Filter by lottery"
+                      value={selectedResultLotteryId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedResultLotteryId(val);
+                        if (val === 'ALL') {
+                          setExpandedResultDrawId(null);
+                        } else {
+                          const matchingDraw = draws.find((d) => d.lotteryId === val);
+                          setExpandedResultDrawId(matchingDraw ? matchingDraw.id : null);
+                        }
+                      }}
+                      className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white text-slate-800 sm:min-w-[220px]"
+                    >
+                      <option value="ALL">All Lotteries ({draws.length})</option>
+                      {resultLotteries.map((lot) => (
+                        <option key={lot.lotteryId} value={lot.lotteryId}>
+                          {lot.lotteryTitle} ({lot.lotteryCode})
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="relative flex-1 sm:max-w-xs">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={winnerSearch}
+                        onChange={(e) => setWinnerSearch(e.target.value)}
+                        placeholder="Search winner, ticket serial, or draw..."
+                        className="w-full min-h-[44px] sm:min-h-[38px] pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl"
+                      />
                     </div>
-                  ))}
+
+                    {(selectedResultLotteryId !== 'ALL' ||
+                      expandedResultDrawId !== null ||
+                      winnerSearch.trim() !== '') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedResultLotteryId('ALL');
+                          setExpandedResultDrawId(null);
+                          setWinnerSearch('');
+                        }}
+                        className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-xl hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg text-xs self-start lg:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setResultsViewMode('BY_DRAW')}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-md font-medium whitespace-nowrap cursor-pointer ${
+                        resultsViewMode === 'BY_DRAW'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Result Cards ({filteredDraws.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResultsViewMode('ALL_WINNERS')}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-md font-medium whitespace-nowrap cursor-pointer ${
+                        resultsViewMode === 'ALL_WINNERS'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      All Winners ({filteredPublicWinners.length})
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                        <th className="py-2.5 px-4">Draw / Date</th>
-                        <th className="py-2.5 px-4">Winner</th>
-                        <th className="py-2.5 px-4">Ticket Serial</th>
-                        <th className="py-2.5 px-4">Numbers / Code</th>
-                        <th className="py-2.5 px-4">Prize Tier</th>
-                        <th className="py-2.5 px-4 text-right">Prize Amount</th>
-                        <th className="py-2.5 px-4 text-right">Payout</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
+              </div>
+
+              {resultsViewMode === 'ALL_WINNERS' ? (
+                <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  {filteredPublicWinners.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      {publicWinners.length === 0
+                        ? 'No official winners have been recorded yet.'
+                        : 'No winners match your current lottery or search filter.'}
+                    </div>
+                  ) : mobileFramePreview ? (
+                    <div className="divide-y divide-slate-200">
                       {filteredPublicWinners.map((w) => (
-                        <tr key={w.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4">
-                            <div className="font-medium text-slate-900">{w.lotteryTitle}</div>
-                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                              {w.lotteryCode} · {new Date(w.wonAtMs).toLocaleDateString()}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
-                            {w.winnerName}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-800">
-                            {w.ticketSerial}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-700 tabular-nums">
-                            {w.predefinedTicketCode
-                              ? w.predefinedTicketCode
-                              : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-700">{w.prizeCategory}</td>
-                          <td className="py-2.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                            {formatEtb(w.prizeAmountEtb)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right">
+                        <div key={w.id} className="p-4 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900">{w.winnerName}</span>
+                            <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                              {formatEtb(w.prizeAmountEtb)}
+                            </span>
+                          </div>
+                          <p className="font-mono text-slate-700">
+                            {w.ticketSerial} · {w.lotteryCode}
+                          </p>
+                          <p className="text-slate-500">
+                            {w.lotteryTitle} · {w.prizeCategory}
+                          </p>
+                          <div className="flex items-center justify-between text-slate-500 pt-0.5">
+                            <span className="font-mono">
+                              {w.predefinedTicketCode
+                                ? w.predefinedTicketCode
+                                : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
+                            </span>
                             <span
                               className={`font-semibold ${
                                 w.payoutStatus === 'PAID' ? 'text-emerald-700' : 'text-amber-700'
                               }`}
                             >
-                              {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending'}
+                              {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending Payout'}
                             </span>
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            ) : draws.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">
-                No official results have been published yet.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200">
-                {draws.map((d) => {
-                  const userMatched = myTickets.filter((t) => t.lotteryId === d.lotteryId);
-                  const drawWinners = filteredPublicWinners.filter(
-                    (w) => w.lotteryId === d.lotteryId
-                  );
-                  return (
-                    <div key={d.id} className="p-5 space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-mono text-slate-500">
-                            {d.lotteryCode} · Drawn {new Date(d.drawnAtMs).toLocaleString()}
-                          </p>
-                          <h3 className="font-display text-base font-semibold text-slate-900">
-                            {d.lotteryTitle}
-                          </h3>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {d.winningPredefinedCode ? (
-                            <span className="px-3 py-1.5 bg-slate-900 text-white font-mono text-xs font-bold rounded-lg">
-                              Winning Code: {d.winningPredefinedCode}
-                            </span>
-                          ) : (
-                            d.winningNumbers.map((n) => (
-                              <span
-                                key={n}
-                                className="w-9 h-9 rounded-full bg-slate-900 text-white font-mono text-xs font-bold flex items-center justify-center tabular-nums"
-                              >
-                                {String(n).padStart(2, '0')}
-                              </span>
-                            ))
-                          )}
-                        </div>
-                      </div>
-
-                      {userMatched.length > 0 && (
-                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
-                          <p className="font-semibold text-slate-800">Your Ticket Check:</p>
-                          {userMatched.map((ut) => (
-                            <p key={ut.id} className="font-mono tabular-nums text-slate-700">
-                              {ut.serialNumber}: {getTicketWinningStatusLabel(ut)}
-                              {ut.prizeWonEtb > 0 ? ` — ${formatEtb(ut.prizeWonEtb)}` : ''}
-                            </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                            <th className="py-2.5 px-4">Draw / Date</th>
+                            <th className="py-2.5 px-4">Winner</th>
+                            <th className="py-2.5 px-4">Ticket Serial</th>
+                            <th className="py-2.5 px-4">Numbers / Code</th>
+                            <th className="py-2.5 px-4">Prize Tier</th>
+                            <th className="py-2.5 px-4 text-right">Prize Amount</th>
+                            <th className="py-2.5 px-4 text-right">Payout</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredPublicWinners.map((w) => (
+                            <tr key={w.id} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-4">
+                                <div className="font-medium text-slate-900">{w.lotteryTitle}</div>
+                                <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                  {w.lotteryCode} · {new Date(w.wonAtMs).toLocaleDateString()}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 font-semibold text-slate-900">
+                                {w.winnerName}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-slate-800">
+                                {w.ticketSerial}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-slate-700 tabular-nums">
+                                {w.predefinedTicketCode
+                                  ? w.predefinedTicketCode
+                                  : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-700">{w.prizeCategory}</td>
+                              <td className="py-2.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                                {formatEtb(w.prizeAmountEtb)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <span
+                                  className={`font-semibold ${
+                                    w.payoutStatus === 'PAID' ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending'}
+                                </span>
+                              </td>
+                            </tr>
                           ))}
-                        </div>
-                      )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : filteredDraws.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-2xl py-10 text-center text-xs text-slate-500">
+                  {draws.length === 0
+                    ? 'No official results have been published yet.'
+                    : 'No lottery draws match your current filter.'}
+                </div>
+              ) : selectedDraw ? (
+                /* Selected Single Lottery Result & Winners Detail View */
+                (() => {
+                  const matchedLot = lotteries.find((l) => l.id === selectedDraw.lotteryId);
+                  const art = getLotteryArtwork({
+                    code: selectedDraw.lotteryCode,
+                    title: selectedDraw.lotteryTitle,
+                    bannerTheme: matchedLot?.bannerTheme,
+                    category: matchedLot?.category,
+                    mechanism: matchedLot?.mechanism,
+                  });
+                  const userMatched = myTickets.filter((t) => t.lotteryId === selectedDraw.lotteryId);
+                  const drawWinners = filteredPublicWinners.filter(
+                    (w) => w.lotteryId === selectedDraw.lotteryId
+                  );
 
-                      {/* Full List of Winners for This Draw */}
-                      <div className="border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-800">
-                            Official Winners List
-                          </span>
-                          <span className="font-mono text-slate-500 tabular-nums">
-                            {drawWinners.length} winner(s)
-                            {winnerSearch.trim() ? ` matching` : ` · Total prize pool: ${formatEtb(d.totalPayoutEtb)}`}
-                          </span>
-                        </div>
+                  return (
+                    <div className="space-y-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedResultDrawId(null);
+                          setSelectedResultLotteryId('ALL');
+                        }}
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4" />
+                        <span>Back to All Result Cards</span>
+                      </button>
 
-                        {drawWinners.length === 0 ? (
-                          <div className="px-3.5 py-3 text-xs text-slate-500">
-                            {d.winnerCount === 0
-                              ? 'No winning tickets matched in this draw.'
-                              : winnerSearch.trim()
-                              ? 'No winners in this draw match your search.'
-                              : 'Winner list is syncing from official draw records...'}
-                          </div>
-                        ) : mobileFramePreview ? (
-                          <div className="divide-y divide-slate-100">
-                            {drawWinners.map((w) => (
-                              <div key={w.id} className="p-3 flex items-center justify-between gap-2 text-xs">
-                                <div className="space-y-0.5 min-w-0">
-                                  <p className="font-semibold text-slate-900 truncate">
-                                    {w.winnerName}
-                                  </p>
-                                  <p className="font-mono text-[11px] text-slate-600">
-                                    {w.ticketSerial} · {w.prizeCategory}
-                                  </p>
-                                  <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                                    {w.predefinedTicketCode
-                                      ? w.predefinedTicketCode
-                                      : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
-                                  </p>
-                                </div>
-                                <div className="text-right shrink-0 space-y-0.5">
-                                  <p className="font-mono font-bold text-emerald-700 tabular-nums">
-                                    {formatEtb(w.prizeAmountEtb)}
-                                  </p>
-                                  <p
-                                    className={`text-[11px] font-semibold ${
-                                      w.payoutStatus === 'PAID' ? 'text-emerald-700' : 'text-amber-700'
-                                    }`}
+                      <div className="bg-white border border-amber-300 rounded-2xl overflow-hidden">
+                        <div className="relative h-44 sm:h-52 bg-slate-900">
+                          <LotteryBannerImage
+                            src={art.imageSrc}
+                            alt={selectedDraw.lotteryTitle}
+                            fallbackGradient={art.fallbackGradient}
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20" />
+                          <div className="absolute inset-x-0 bottom-0 p-5 text-white flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                            <div>
+                              <p className="text-xs font-mono text-amber-300">
+                                {selectedDraw.lotteryCode} · Drawn{' '}
+                                {new Date(selectedDraw.drawnAtMs).toLocaleString()}
+                              </p>
+                              <h3 className="font-display text-xl font-bold mt-0.5">
+                                {selectedDraw.lotteryTitle}
+                              </h3>
+                              <p className="text-xs font-mono text-slate-200 tabular-nums mt-1">
+                                {drawWinners.length} winning ticket(s) · Total payout{' '}
+                                {formatEtb(selectedDraw.totalPayoutEtb)}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {selectedDraw.winningPredefinedCode ? (
+                                <span className="px-3.5 py-2 bg-amber-500 text-slate-950 font-mono text-xs font-bold rounded-xl">
+                                  Winning Code: {selectedDraw.winningPredefinedCode}
+                                </span>
+                              ) : (
+                                selectedDraw.winningNumbers.map((n) => (
+                                  <span
+                                    key={n}
+                                    className="w-10 h-10 rounded-full bg-amber-500 text-slate-950 font-mono text-sm font-bold flex items-center justify-center tabular-nums shadow-sm"
                                   >
-                                    {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending'}
-                                  </p>
-                                </div>
-                              </div>
-                            ))}
+                                    {String(n).padStart(2, '0')}
+                                  </span>
+                                ))
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left border-collapse text-xs">
-                              <thead>
-                                <tr className="border-b border-slate-200 text-slate-500">
-                                  <th className="py-2 px-3.5 font-medium">Winner</th>
-                                  <th className="py-2 px-3.5 font-medium">Ticket Serial</th>
-                                  <th className="py-2 px-3.5 font-medium">Numbers / Code</th>
-                                  <th className="py-2 px-3.5 font-medium">Prize Tier</th>
-                                  <th className="py-2 px-3.5 font-medium text-right">Prize</th>
-                                  <th className="py-2 px-3.5 font-medium text-right">Payout</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                          {userMatched.length > 0 && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1">
+                              <p className="font-semibold text-slate-800">Your Ticket Check:</p>
+                              {userMatched.map((ut) => (
+                                <p key={ut.id} className="font-mono tabular-nums text-slate-700">
+                                  {ut.serialNumber}: {getTicketWinningStatusLabel(ut)}
+                                  {ut.prizeWonEtb > 0 ? ` — ${formatEtb(ut.prizeWonEtb)}` : ''}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="border border-slate-200 rounded-xl overflow-hidden">
+                            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-800">
+                                Official Winning Tickets — {selectedDraw.lotteryTitle}
+                              </span>
+                              <span className="font-mono text-slate-500 tabular-nums">
+                                {drawWinners.length} ticket(s)
+                              </span>
+                            </div>
+
+                            {drawWinners.length === 0 ? (
+                              <div className="px-4 py-6 text-center text-xs text-slate-500">
+                                {selectedDraw.winnerCount === 0
+                                  ? 'No winning tickets matched in this draw.'
+                                  : winnerSearch.trim()
+                                  ? 'No winning tickets in this lottery match your search.'
+                                  : 'Winner list is syncing from official draw records...'}
+                              </div>
+                            ) : mobileFramePreview ? (
+                              <div className="divide-y divide-slate-100">
                                 {drawWinners.map((w) => (
-                                  <tr key={w.id} className="hover:bg-slate-50/70">
-                                    <td className="py-2 px-3.5 font-semibold text-slate-900">
-                                      {w.winnerName}
-                                    </td>
-                                    <td className="py-2 px-3.5 font-mono text-slate-700">
-                                      {w.ticketSerial}
-                                    </td>
-                                    <td className="py-2 px-3.5 font-mono text-slate-700 tabular-nums">
-                                      {w.predefinedTicketCode
-                                        ? w.predefinedTicketCode
-                                        : w.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')}
-                                    </td>
-                                    <td className="py-2 px-3.5 text-slate-700">
-                                      {w.prizeCategory}
-                                    </td>
-                                    <td className="py-2 px-3.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                                      {formatEtb(w.prizeAmountEtb)}
-                                    </td>
-                                    <td className="py-2 px-3.5 text-right">
-                                      <span
-                                        className={`font-semibold ${
+                                  <div
+                                    key={w.id}
+                                    className="p-3.5 flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div className="space-y-0.5 min-w-0">
+                                      <p className="font-semibold text-slate-900 truncate">
+                                        {w.winnerName}
+                                      </p>
+                                      <p className="font-mono text-[11px] text-slate-600">
+                                        {w.ticketSerial} · {w.prizeCategory}
+                                      </p>
+                                      <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                        {w.predefinedTicketCode
+                                          ? w.predefinedTicketCode
+                                          : w.numbers
+                                              .map((n) => String(n).padStart(2, '0'))
+                                              .join(' · ')}
+                                      </p>
+                                    </div>
+                                    <div className="text-right shrink-0 space-y-0.5">
+                                      <p className="font-mono font-bold text-emerald-700 tabular-nums">
+                                        {formatEtb(w.prizeAmountEtb)}
+                                      </p>
+                                      <p
+                                        className={`text-[11px] font-semibold ${
                                           w.payoutStatus === 'PAID'
                                             ? 'text-emerald-700'
                                             : 'text-amber-700'
                                         }`}
                                       >
                                         {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending'}
-                                      </span>
-                                    </td>
-                                  </tr>
+                                      </p>
+                                    </div>
+                                  </div>
                                 ))}
-                              </tbody>
-                            </table>
+                              </div>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-slate-500">
+                                      <th className="py-2.5 px-4 font-medium">Winner</th>
+                                      <th className="py-2.5 px-4 font-medium">Ticket Serial</th>
+                                      <th className="py-2.5 px-4 font-medium">Numbers / Code</th>
+                                      <th className="py-2.5 px-4 font-medium">Prize Tier</th>
+                                      <th className="py-2.5 px-4 font-medium text-right">Prize</th>
+                                      <th className="py-2.5 px-4 font-medium text-right">Payout</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {drawWinners.map((w) => (
+                                      <tr key={w.id} className="hover:bg-slate-50/70">
+                                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                                          {w.winnerName}
+                                        </td>
+                                        <td className="py-2.5 px-4 font-mono text-slate-700">
+                                          {w.ticketSerial}
+                                        </td>
+                                        <td className="py-2.5 px-4 font-mono text-slate-700 tabular-nums">
+                                          {w.predefinedTicketCode
+                                            ? w.predefinedTicketCode
+                                            : w.numbers
+                                                .map((n) => String(n).padStart(2, '0'))
+                                                .join(' · ')}
+                                        </td>
+                                        <td className="py-2.5 px-4 text-slate-700">
+                                          {w.prizeCategory}
+                                        </td>
+                                        <td className="py-2.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                                          {formatEtb(w.prizeAmountEtb)}
+                                        </td>
+                                        <td className="py-2.5 px-4 text-right">
+                                          <span
+                                            className={`font-semibold ${
+                                              w.payoutStatus === 'PAID'
+                                                ? 'text-emerald-700'
+                                                : 'text-amber-700'
+                                            }`}
+                                          >
+                                            {w.payoutStatus === 'PAID' ? 'Paid' : 'Pending'}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            )}
-          </section>
-        )}
+                })()
+              ) : (
+                /* Lottery Results Cards Grid (Inspired by Reference Layout) */
+                <div
+                  className={`grid gap-5 ${
+                    mobileFramePreview ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                  }`}
+                >
+                  {filteredDraws.map((d) => {
+                    const matchedLot = lotteries.find((l) => l.id === d.lotteryId);
+                    const art = getLotteryArtwork({
+                      code: d.lotteryCode,
+                      title: d.lotteryTitle,
+                      bannerTheme: matchedLot?.bannerTheme,
+                      category: matchedLot?.category,
+                      mechanism: matchedLot?.mechanism,
+                    });
+                    const drawWinners = filteredPublicWinners.filter(
+                      (w) => w.lotteryId === d.lotteryId
+                    );
+
+                    return (
+                      <article
+                        key={d.id}
+                        className="group bg-white border border-amber-300 rounded-2xl p-4 flex flex-col justify-between gap-3.5 hover:border-amber-500 hover:shadow-md transition-all"
+                      >
+                        <div className="space-y-3">
+                          <div>
+                            <h3 className="font-display text-base font-bold text-slate-900 leading-snug">
+                              {d.lotteryTitle}
+                            </h3>
+                            <p className="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">
+                              {d.lotteryCode} · {new Date(d.drawnAtMs).toLocaleDateString()} ·{' '}
+                              {drawWinners.length} winner(s)
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandedResultDrawId(d.id);
+                              setSelectedResultLotteryId(d.lotteryId);
+                            }}
+                            className="block w-full text-left relative aspect-[16/9] rounded-xl overflow-hidden bg-slate-900 cursor-pointer"
+                          >
+                            <LotteryBannerImage
+                              src={art.imageSrc}
+                              alt={d.lotteryTitle}
+                              fallbackGradient={art.fallbackGradient}
+                              className="group-hover:scale-[1.03] transition-transform duration-500"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent" />
+                            <div className="absolute inset-x-0 bottom-0 p-3 flex items-center justify-between gap-2 text-white">
+                              <span className="font-mono text-xs font-semibold tabular-nums truncate">
+                                {d.winningPredefinedCode
+                                  ? `Code: ${d.winningPredefinedCode}`
+                                  : d.winningNumbers
+                                      .map((n) => String(n).padStart(2, '0'))
+                                      .join(' · ')}
+                              </span>
+                              <span className="font-mono text-xs font-bold text-amber-300 tabular-nums shrink-0">
+                                {formatEtb(d.totalPayoutEtb)}
+                              </span>
+                            </div>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedResultDrawId(d.id);
+                            setSelectedResultLotteryId(d.lotteryId);
+                          }}
+                          className="w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl transition-colors cursor-pointer"
+                        >
+                          Click here to view the results
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* MY WINNERS & PRIZE CLAIMS */}
         {tab === 'claims' && (

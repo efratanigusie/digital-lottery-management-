@@ -263,14 +263,11 @@ export function CustomerPurchaseFlow({
         evidenceNote,
       });
 
-      const entriesText =
-        lottery.mechanism === 'NUMBER_SELECTION'
-          ? selectedNumbersList.map((nums) =>
-              nums.map((n) => String(n).padStart(2, '0')).join(' · ')
-            )
-          : lottery.mechanism === 'PREDEFINED_TICKETS'
-          ? selectedPredefinedCodes
-          : Array.from({ length: quantity }, () => 'Auto-generated numbers');
+      const entriesText = res.resolvedEntries.map((entry) =>
+        entry.predefinedCode
+          ? `Code ${entry.predefinedCode}`
+          : entry.numbers.map((n) => String(n).padStart(2, '0')).join(' · ')
+      );
 
       setReceipt({
         ticketSerials: res.ticketSerials,
@@ -289,6 +286,10 @@ export function CustomerPurchaseFlow({
 
   const downloadReceipt = () => {
     if (!receipt) return;
+    const ticketLines = receipt.ticketSerials.map((serial, idx) => {
+      const entry = receipt.entriesText[idx] || '';
+      return `  ${idx + 1}. ${serial} — Lottery Numbers: ${entry}`;
+    });
     const text = [
       'DLS — DIGITAL LOTTERY SYSTEM RECEIPT',
       `Transaction Ref: ${receipt.txRef}`,
@@ -296,7 +297,9 @@ export function CustomerPurchaseFlow({
       `Buyer: ${buyerName} (${buyerPhone})`,
       `Payment Method: ${paymentMethod} (${receipt.paymentStatus})`,
       `Total Paid: ${formatEtb(receipt.totalAmount)}`,
-      `Ticket Serials: ${receipt.ticketSerials.join(', ')}`,
+      'Tickets & Lottery Numbers:',
+      ...ticketLines,
+      `Draw Date: ${new Date(lottery.drawDateMs).toLocaleString()}`,
       `Issued At: ${new Date().toLocaleString()}`,
     ].join('\n');
     const blob = new Blob([text], { type: 'text/plain' });
