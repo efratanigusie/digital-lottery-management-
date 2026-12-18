@@ -745,32 +745,52 @@ export default function App() {
         </header>
 
         <main
-          className={`flex-1 max-w-7xl w-full mx-auto space-y-6 ${
-            effectiveMode === 'customer_mobile' ? 'p-2 sm:p-4' : 'p-4 sm:p-6'
+          className={`flex-1 w-full mx-auto ${
+            effectiveMode === 'customer_web'
+              ? ''
+              : effectiveMode === 'customer_mobile'
+              ? 'max-w-7xl p-2 sm:p-4 space-y-6'
+              : 'max-w-7xl p-4 sm:p-6 space-y-6'
           }`}
         >
-          {actionError && (
-            <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-4 py-3 rounded-lg flex items-center justify-between gap-4">
-              <span>{actionError}</span>
-              <button
-                type="button"
-                onClick={() => setActionError(null)}
-                className="text-red-700 font-medium underline cursor-pointer"
-              >
-                Dismiss
-              </button>
+          {(actionError || latestRevealDraw) && (
+            <div
+              className={
+                effectiveMode === 'customer_web'
+                  ? 'max-w-7xl mx-auto px-4 sm:px-6 pt-4 space-y-4'
+                  : 'space-y-4'
+              }
+            >
+              {actionError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-4 py-3 rounded-lg flex items-center justify-between gap-4">
+                  <span>{actionError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setActionError(null)}
+                    className="text-red-700 font-medium underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {latestRevealDraw && (
+                <DrawRevealBanner
+                  draw={latestRevealDraw}
+                  onDismiss={() => setLatestRevealDraw(null)}
+                />
+              )}
             </div>
           )}
 
-          {latestRevealDraw && (
-            <DrawRevealBanner
-              draw={latestRevealDraw}
-              onDismiss={() => setLatestRevealDraw(null)}
-            />
-          )}
-
           {loadingData ? (
-            <div className="space-y-4">
+            <div
+              className={
+                effectiveMode === 'customer_web'
+                  ? 'max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-4'
+                  : 'space-y-4'
+              }
+            >
               {[1, 2, 3].map((row) => (
                 <div
                   key={row}

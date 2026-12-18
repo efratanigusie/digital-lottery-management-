@@ -9,6 +9,7 @@ interface WalletKycViewProps {
   privateProfile: UserPrivate | null;
   transactions: TransactionRecord[];
   isAdmin: boolean;
+  mobileFramePreview?: boolean;
 }
 
 export function WalletKycView({
@@ -16,6 +17,7 @@ export function WalletKycView({
   privateProfile,
   transactions,
   isAdmin,
+  mobileFramePreview = false,
 }: WalletKycViewProps) {
   const [topUpAmount, setTopUpAmount] = useState('500');
   const [channel, setChannel] = useState<TransactionChannel>('CHAPA');
@@ -39,6 +41,13 @@ export function WalletKycView({
   const [kycMsg, setKycMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  const kycStatusLabel =
+    privateProfile?.kycStatus === 'VERIFIED'
+      ? 'Verified'
+      : privateProfile?.kycStatus === 'PENDING'
+      ? 'Pending Review'
+      : 'Verification Needed';
 
   const handleTopUp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,13 +88,13 @@ export function WalletKycView({
       setKycMsg({
         type: 'success',
         text: isAdmin
-          ? 'Phone & KYC profile verified.'
-          : 'KYC submitted for operator verification.',
+          ? 'Phone & ID verification updated.'
+          : 'Submitted for operator verification.',
       });
     } catch (err) {
       setKycMsg({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to save KYC details.',
+        text: err instanceof Error ? err.message : 'Unable to save verification details.',
       });
     } finally {
       setSavingKyc(false);
@@ -93,18 +102,24 @@ export function WalletKycView({
   };
 
   return (
-    <div className="space-y-8">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Wallet & Chapa / Telebirr Top-Up */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+    <div className="space-y-5">
+      <div
+        className={`grid gap-5 ${
+          mobileFramePreview ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-2'
+        }`}
+      >
+        {/* My Wallet Card */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex items-start justify-between border-b border-slate-100 pb-4">
             <div>
-              <p className="text-xs text-slate-500">Available DLS Wallet</p>
+              <p className="text-xs font-medium text-slate-500">My DLS Wallet Balance</p>
               <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-1">
                 {formatEtb(privateProfile?.walletBalanceEtb ?? 0)}
               </p>
             </div>
-            <Wallet className="w-5 h-5 text-blue-700" />
+            <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
           </div>
 
           {isAdmin ? (
@@ -121,17 +136,17 @@ export function WalletKycView({
                     required
                     value={topUpAmount}
                     onChange={(e) => setTopUpAmount(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full min-h-[44px] px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Gateway Channel
+                    Payment Channel
                   </label>
                   <select
                     value={channel}
                     onChange={(e) => setChannel(e.target.value as TransactionChannel)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
                     <option value="CHAPA">Chapa</option>
                     <option value="TELEBIRR">Telebirr</option>
@@ -142,20 +157,20 @@ export function WalletKycView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Account Phone (+251)
+                  Account Phone Number
                 </label>
                 <input
                   type="tel"
                   required
                   value={topUpPhone}
                   onChange={(e) => setTopUpPhone(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
               {topUpMsg && (
                 <p
-                  className={`text-xs px-3 py-2 rounded-lg border ${
+                  className={`text-xs px-3 py-2.5 rounded-xl border ${
                     topUpMsg.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                       : 'bg-red-50 border-red-200 text-red-700'
@@ -168,26 +183,39 @@ export function WalletKycView({
               <button
                 type="submit"
                 disabled={toppingUp}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                className="w-full min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-xl hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
               >
-                {toppingUp ? 'Processing Deposit...' : 'Credit Wallet via Gateway'}
+                {toppingUp ? 'Processing Deposit...' : 'Add Funds to Wallet'}
               </button>
             </form>
           ) : (
-            <p className="text-xs text-slate-600">
-              Use Chapa, Telebirr, or CBE Birr directly at ticket checkout, or request an operator deposit to fund your wallet.
-            </p>
+            <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
+              <p>
+                Pay directly at ticket checkout using Chapa, Telebirr, CBE Birr, or Manual Bank transfer, or use your DLS wallet balance for instant confirmation.
+              </p>
+              <p className="text-slate-500">
+                Verified prize payouts can also be settled directly to your Telebirr or bank account.
+              </p>
+            </div>
           )}
         </section>
 
-        {/* Ethiopian Phone & KYC Verification */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        {/* Phone & Identity Verification Card */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex items-start justify-between border-b border-slate-100 pb-4">
             <div>
-              <p className="text-xs text-slate-500">KYC &amp; Phone Verification</p>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="text-sm font-semibold text-slate-900">
-                  {privateProfile?.kycStatus || 'UNVERIFIED'}
+              <p className="text-xs font-medium text-slate-500">Phone &amp; ID Verification</p>
+              <div className="flex items-center gap-1.5 mt-1">
+                <span
+                  className={`text-sm font-semibold ${
+                    privateProfile?.kycStatus === 'VERIFIED'
+                      ? 'text-emerald-700'
+                      : privateProfile?.kycStatus === 'PENDING'
+                      ? 'text-amber-700'
+                      : 'text-slate-900'
+                  }`}
+                >
+                  {kycStatusLabel}
                 </span>
                 {privateProfile?.kycStatus === 'VERIFIED' && (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -197,8 +225,14 @@ export function WalletKycView({
                 {formatEthiopianPhoneDisplay(privateProfile?.phone || 'UNSET')}
               </p>
             </div>
-            <ShieldCheck className="w-5 h-5 text-emerald-600" />
+            <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
           </div>
+
+          <p className="text-xs text-slate-500">
+            Used for SMS ticket delivery and fast identity checks when you win a prize.
+          </p>
 
           <form onSubmit={handleSaveKyc} className="space-y-4">
             <div>
@@ -211,7 +245,7 @@ export function WalletKycView({
                 value={kycPhone}
                 onChange={(e) => setKycPhone(e.target.value)}
                 placeholder="0911234567"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -225,13 +259,13 @@ export function WalletKycView({
                 value={kycIdNumber}
                 onChange={(e) => setKycIdNumber(e.target.value)}
                 placeholder="FIN-8829-1042"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
             {kycMsg && (
               <p
-                className={`text-xs px-3 py-2 rounded-lg border ${
+                className={`text-xs px-3 py-2.5 rounded-xl border ${
                   kycMsg.type === 'success'
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : 'bg-red-50 border-red-200 text-red-700'
@@ -244,83 +278,121 @@ export function WalletKycView({
             <button
               type="submit"
               disabled={savingKyc}
-              className="px-4 py-2 text-xs font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 disabled:opacity-60 cursor-pointer"
+              className="w-full min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
             >
-              {savingKyc ? 'Saving...' : 'Update Phone & KYC'}
+              {savingKyc ? 'Saving...' : 'Save Verification Details'}
             </button>
           </form>
         </section>
       </div>
 
-      {/* Financial Transactions Ledger */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      {/* Recent Account Transactions */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
-              Payment &amp; Payout Ledger
+              Recent Account Activity
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Chapa, Telebirr, CBE Birr, and DLS Treasury payout records.
+              Wallet deposits, ticket payments, and prize payouts.
             </p>
           </div>
-          <span className="font-mono text-xs text-slate-500 tabular-nums">
-            {transactions.length} entries
+          <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
+            {transactions.length} total
           </span>
         </div>
 
         {transactions.length === 0 ? (
-          <div className="py-10 text-center text-sm text-slate-500">
+          <div className="py-10 text-center text-xs text-slate-500">
             No payment transactions recorded yet.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                  <th className="py-2.5 px-4">Reference</th>
-                  <th className="py-2.5 px-4">Type</th>
-                  <th className="py-2.5 px-4">Channel</th>
-                  <th className="py-2.5 px-4">Phone</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {transactions.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-4 font-mono font-medium text-slate-900 whitespace-nowrap">
-                      {tx.txRef}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {tx.type.replace('_', ' ')}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
-                      {tx.channel.replace('_', ' ')}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+          <>
+            {/* Mobile Stacked Transaction List (No Horizontal Scroll) */}
+            <div className={mobileFramePreview ? 'divide-y divide-slate-100' : 'divide-y divide-slate-100 md:hidden'}>
+              {transactions.map((tx) => (
+                <div key={tx.id} className="p-4 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-mono font-semibold text-slate-900 truncate">{tx.txRef}</p>
+                    <p className="text-slate-600 truncate">
+                      {tx.type.replace(/_/g, ' ')} · {tx.channel.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 tabular-nums">
                       {formatEthiopianPhoneDisplay(tx.phone)}
-                    </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap">
-                      <span
-                        className={`font-medium ${
-                          tx.status === 'PAID'
-                            ? 'text-emerald-700'
-                            : tx.status === 'PENDING'
-                            ? 'text-amber-700'
-                            : 'text-red-700'
-                        }`}
-                      >
-                        {tx.status}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <p className="font-mono font-bold text-slate-900 tabular-nums">
                       {formatEtb(tx.amountEtb)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </p>
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        tx.status === 'PAID'
+                          ? 'text-emerald-700'
+                          : tx.status === 'PENDING'
+                          ? 'text-amber-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {tx.status}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Ledger Table */}
+            {!mobileFramePreview && (
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                      <th className="py-2.5 px-4">Reference</th>
+                      <th className="py-2.5 px-4">Type</th>
+                      <th className="py-2.5 px-4">Channel</th>
+                      <th className="py-2.5 px-4">Phone</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {transactions.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono font-medium text-slate-900 whitespace-nowrap">
+                          {tx.txRef}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {tx.type.replace(/_/g, ' ')}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                          {tx.channel.replace(/_/g, ' ')}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                          {formatEthiopianPhoneDisplay(tx.phone)}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`font-medium ${
+                              tx.status === 'PAID'
+                                ? 'text-emerald-700'
+                                : tx.status === 'PENDING'
+                                ? 'text-amber-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {tx.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {formatEtb(tx.amountEtb)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
