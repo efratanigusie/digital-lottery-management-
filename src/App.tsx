@@ -744,7 +744,11 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main
+          className={`flex-1 max-w-7xl w-full mx-auto space-y-6 ${
+            effectiveMode === 'customer_mobile' ? 'p-2 sm:p-4' : 'p-4 sm:p-6'
+          }`}
+        >
           {actionError && (
             <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-4 py-3 rounded-lg flex items-center justify-between gap-4">
               <span>{actionError}</span>

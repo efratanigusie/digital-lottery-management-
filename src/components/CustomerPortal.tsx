@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   Bell,
-  CheckCircle2,
+  ChevronRight,
   Clock,
   CreditCard,
   Home,
@@ -10,6 +11,7 @@ import {
   Search,
   Ticket as TicketIcon,
   User as UserIcon,
+  Wallet,
 } from 'lucide-react';
 import { formatEtb, formatEthiopianPhoneDisplay } from '../lib/phone';
 import { markNotificationRead, submitWinnerClaimForm } from '../services/dlsService';
@@ -79,9 +81,6 @@ export function CustomerPortal({
   mobileFramePreview,
 }: CustomerPortalProps) {
   const [tab, setTab] = useState<CustomerTab>('home');
-  const [discoveryFilter, setDiscoveryFilter] = useState<
-    'ALL' | 'FEATURED' | 'ACTIVE' | 'UPCOMING' | 'CLOSING_SOON' | 'COMPLETED'
-  >('ALL');
   const [purchasingLottery, setPurchasingLottery] = useState<Lottery | null>(null);
   const [detailLottery, setDetailLottery] = useState<Lottery | null>(null);
 
@@ -110,21 +109,6 @@ export function CustomerPortal({
     () => lotteries.filter((l) => l.status !== 'DRAFT'),
     [lotteries]
   );
-
-  const filteredDiscovery = useMemo(() => {
-    return visibleLotteries.filter((l) => {
-      if (discoveryFilter === 'FEATURED') return l.featured;
-      if (discoveryFilter === 'ACTIVE') return l.status === 'ACTIVE';
-      if (discoveryFilter === 'UPCOMING') return l.status === 'UPCOMING';
-      if (discoveryFilter === 'CLOSING_SOON') {
-        return l.status === 'ACTIVE' && l.closingDateMs - nowMs <= 6 * 3600 * 1000;
-      }
-      if (discoveryFilter === 'COMPLETED') {
-        return l.status === 'COMPLETED' || l.status === 'DRAWN';
-      }
-      return true;
-    });
-  }, [visibleLotteries, discoveryFilter, nowMs]);
 
   const myTickets = useMemo(
     () => tickets.filter((t) => t.ownerId === userId),
@@ -230,24 +214,93 @@ export function CustomerPortal({
     { id: 'lotteries', label: 'Lotteries', icon: TicketIcon },
     { id: 'tickets', label: 'My Tickets', icon: Search },
     { id: 'results', label: 'Results', icon: Award },
-    { id: 'claims', label: 'Claims', icon: CheckCircle2, badge: myClaims.filter((c) => c.payoutStatus !== 'PAID').length },
+    { id: 'claims', label: 'Claims', icon: Receipt, badge: myClaims.filter((c) => c.payoutStatus !== 'PAID').length },
     { id: 'payments', label: 'History', icon: CreditCard },
     { id: 'notifications', label: 'Alerts', icon: Bell, badge: unreadNotifications },
     { id: 'profile', label: 'Profile', icon: UserIcon },
   ];
 
+  const openClaimsCount = myClaims.filter((c) => c.payoutStatus !== 'PAID').length;
+  const activeTicketCount = myTickets.filter((t) => t.status === 'ACTIVE').length;
+  const primaryActiveLottery = useMemo(
+    () => visibleLotteries.find((l) => l.status === 'ACTIVE' && l.closingDateMs > nowMs) || null,
+    [visibleLotteries, nowMs]
+  );
+
+  const mobilePageTitleMap: Record<CustomerTab, string> = {
+    home: 'DLS Mobile',
+    lotteries: 'Lotteries',
+    tickets: 'My Tickets',
+    results: 'Results & Winners',
+    claims: 'Prize Claims',
+    payments: 'Payment History',
+    notifications: 'Alerts',
+    profile: 'Wallet & Account',
+  };
+
+  const isSecondaryMobileTab =
+    tab === 'claims' || tab === 'payments' || tab === 'notifications';
+
   return (
     <div
       className={
         mobileFramePreview
-          ? 'max-w-[430px] mx-auto border border-slate-300 rounded-3xl bg-slate-50 shadow-xl overflow-hidden my-2 flex flex-col min-h-[760px]'
-          : 'space-y-6 pb-20 md:pb-6'
+          ? 'max-w-[412px] mx-auto border border-slate-300 rounded-[2rem] bg-slate-50 shadow-xl overflow-hidden my-1 flex flex-col h-[calc(100vh-7.5rem)] min-h-[640px] max-h-[820px]'
+          : 'space-y-6 pb-24 md:pb-6'
       }
     >
-      {/* Customer Top Navigation Bar (Desktop & Tablet) */}
+      {/* Mobile App Top Bar (shown in Mobile Preview & small screens) */}
       <div
-        className={`bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 ${
-          mobileFramePreview ? 'rounded-none border-x-0 border-t-0' : 'hidden md:flex'
+        className={`bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 h-14 flex items-center justify-between gap-3 shrink-0 ${
+          mobileFramePreview ? 'flex' : 'flex md:hidden sticky top-14 z-20 -mx-4 sm:-mx-6'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {isSecondaryMobileTab && (
+            <button
+              type="button"
+              onClick={() => setTab('home')}
+              aria-label="Back to Home"
+              className="w-10 h-10 -ml-2 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <h1 className="font-display text-base font-bold text-slate-900 truncate">
+            {mobilePageTitleMap[tab]}
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('profile')}
+            className="inline-flex items-center gap-1.5 px-2.5 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-mono font-semibold text-slate-900 tabular-nums cursor-pointer"
+            title="Wallet & Profile"
+          >
+            <Wallet className="w-3.5 h-3.5 text-blue-700" />
+            <span>{formatEtb(privateProfile?.walletBalanceEtb ?? 0)}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('notifications')}
+            aria-label="Notifications"
+            className="relative w-10 h-10 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 cursor-pointer"
+          >
+            <Bell className="w-5 h-5" />
+            {unreadNotifications > 0 && (
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-700 text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Desktop Top Navigation Bar */}
+      <div
+        className={`bg-white border border-slate-200 rounded-xl px-4 py-2.5 items-center justify-between gap-4 ${
+          mobileFramePreview ? 'hidden' : 'hidden md:flex'
         }`}
       >
         <div className="flex items-center gap-1 overflow-x-auto">
@@ -283,167 +336,229 @@ export function CustomerPortal({
       <div className={mobileFramePreview ? 'p-4 flex-1 overflow-y-auto space-y-5' : 'space-y-6'}>
         {/* HOME / DISCOVERY */}
         {(tab === 'home' || tab === 'lotteries') && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             {tab === 'home' && (
-              <section className="bg-slate-900 text-white rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="space-y-2 max-w-xl">
-                  <p className="text-xs font-medium text-blue-300">
-                    DLS Customer Web &amp; Mobile Portal
-                  </p>
-                  <h1 className="font-display text-2xl font-bold tracking-tight">
-                    Play licensed Ethiopian digital lotteries with instant ticket verification.
-                  </h1>
-                  <p className="text-xs text-slate-300">
-                    Choose your own numbers, let the system auto-generate, or pick predefined serial tickets. Pay via Chapa, Telebirr, CBE Birr, or Manual Bank transfer.
-                  </p>
+              <>
+                {/* Mobile-Optimized Crisp Next Draw Card & Quick Access */}
+                <div className={mobileFramePreview ? 'space-y-4' : 'space-y-4 md:hidden'}>
+                  {primaryActiveLottery && (
+                    <section className="bg-slate-900 text-white rounded-2xl p-5 space-y-4">
+                      <div className="space-y-1">
+                        <p className="text-xs font-mono text-blue-300">
+                          Next Featured Draw · {primaryActiveLottery.code}
+                        </p>
+                        <h2 className="font-display text-lg font-bold tracking-tight">
+                          {primaryActiveLottery.title}
+                        </h2>
+                        <p className="font-mono text-2xl font-bold text-white tabular-nums">
+                          {formatEtb(primaryActiveLottery.prizeAmountEtb)}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="text-xs font-mono text-slate-300 tabular-nums">
+                          Closes in {formatRemaining(primaryActiveLottery.closingDateMs, nowMs)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPurchasingLottery(primaryActiveLottery)}
+                          className="px-4 h-11 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl whitespace-nowrap cursor-pointer"
+                        >
+                          Buy · {formatEtb(primaryActiveLottery.ticketPriceEtb)}
+                        </button>
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Quick Tap Navigation Rows for Secondary Mobile Flows */}
+                  <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setTab('claims')}
+                      className="w-full px-4 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                          <Award className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900">Prize Claims</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {openClaimsCount > 0
+                              ? `${openClaimsCount} winning claim(s) awaiting action`
+                              : 'Track verified wins and payouts'}
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTab('payments')}
+                      className="w-full px-4 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                          <CreditCard className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900">Payment History</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            Ticket receipts and prize payouts
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4 shrink-0 text-xs">
-                  <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
-                    <p className="text-slate-400">My Active Tickets</p>
-                    <p className="font-mono text-xl font-bold tabular-nums mt-1">
-                      {myTickets.filter((t) => t.status === 'ACTIVE').length}
+
+                {/* Desktop Hero Banner */}
+                <section
+                  className={
+                    mobileFramePreview
+                      ? 'hidden'
+                      : 'hidden md:flex bg-slate-900 text-white rounded-2xl p-6 flex-row items-center justify-between gap-6'
+                  }
+                >
+                  <div className="space-y-2 max-w-xl">
+                    <p className="text-xs font-medium text-blue-300">
+                      DLS Customer Web Portal
+                    </p>
+                    <h1 className="font-display text-2xl font-bold tracking-tight">
+                      Play licensed Ethiopian digital lotteries with instant ticket verification.
+                    </h1>
+                    <p className="text-xs text-slate-300">
+                      Choose your own numbers, let the system auto-generate, or pick predefined serial tickets. Pay via Chapa, Telebirr, CBE Birr, or Manual Bank transfer.
                     </p>
                   </div>
-                  <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
-                    <p className="text-slate-400">Open Claims</p>
-                    <p className="font-mono text-xl font-bold tabular-nums mt-1 text-emerald-400">
-                      {myClaims.filter((c) => c.payoutStatus !== 'PAID').length}
-                    </p>
+                  <div className="grid grid-cols-2 gap-4 shrink-0 text-xs">
+                    <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
+                      <p className="text-slate-400">My Active Tickets</p>
+                      <p className="font-mono text-xl font-bold tabular-nums mt-1">
+                        {activeTicketCount}
+                      </p>
+                    </div>
+                    <div className="bg-slate-800 border border-slate-700 rounded-xl p-3.5">
+                      <p className="text-slate-400">Open Claims</p>
+                      <p className="font-mono text-xl font-bold tabular-nums mt-1 text-emerald-400">
+                        {openClaimsCount}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              </>
             )}
 
-            {/* Discovery Filter Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
-                {(
-                  [
-                    ['ALL', 'All'],
-                    ['FEATURED', 'Featured'],
-                    ['ACTIVE', 'Active'],
-                    ['UPCOMING', 'Upcoming'],
-                    ['CLOSING_SOON', 'Closing Soon'],
-                    ['COMPLETED', 'Results'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setDiscoveryFilter(key)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
-                      discoveryFilter === key
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            {/* Lottery Cards Grid (Clean title-first layout without status label above lottery) */}
+            {visibleLotteries.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+                No lottery programs are available right now. Check back soon for the next draw.
               </div>
-              <span className="text-xs text-slate-500 tabular-nums">
-                {filteredDiscovery.length} lottery program(s)
-              </span>
-            </div>
+            ) : (
+              <div
+                className={`grid gap-4 ${
+                  mobileFramePreview ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+                }`}
+              >
+                {visibleLotteries.map((lot) => {
+                  const canBuy = lot.status === 'ACTIVE' && lot.closingDateMs > nowMs;
+                  const isResultsReady = lot.status === 'COMPLETED' || lot.status === 'DRAWN';
+                  const availPoolCount =
+                    lot.mechanism === 'PREDEFINED_TICKETS'
+                      ? (lot.predefinedPool || []).length - (lot.soldPredefinedTickets || []).length
+                      : null;
+                  const howToPlayText =
+                    lot.mechanism === 'NUMBER_SELECTION'
+                      ? `Pick ${lot.pickCount} numbers (1–${lot.maxNumber})`
+                      : lot.mechanism === 'AUTO_GENERATED'
+                      ? `Auto-picked ${lot.pickCount} numbers (1–${lot.maxNumber})`
+                      : 'Choose a pre-printed ticket code';
 
-            {/* Lottery Cards Grid */}
-            <div
-              className={`grid gap-4 ${
-                mobileFramePreview ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
-              }`}
-            >
-              {filteredDiscovery.map((lot) => {
-                const canBuy = lot.status === 'ACTIVE' && lot.closingDateMs > nowMs;
-                const availPoolCount =
-                  lot.mechanism === 'PREDEFINED_TICKETS'
-                    ? (lot.predefinedPool || []).length - (lot.soldPredefinedTickets || []).length
-                    : null;
-
-                return (
-                  <article
-                    key={lot.id}
-                    className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs text-slate-500">
-                        <span className="font-mono font-semibold text-slate-800">{lot.code}</span>
-                        <span
-                          className={`font-semibold ${
-                            lot.status === 'ACTIVE'
-                              ? 'text-emerald-700'
-                              : lot.status === 'UPCOMING'
-                              ? 'text-amber-700'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {lot.status}
-                        </span>
-                      </div>
-
-                      <div>
-                        <h3 className="font-display text-base font-semibold text-slate-900">
-                          {lot.title}
-                        </h3>
-                        {lot.amharicTitle && (
-                          <p className="text-xs text-slate-500">{lot.amharicTitle}</p>
-                        )}
-                      </div>
-
-                      <p className="font-mono text-xl font-bold text-blue-700 tabular-nums">
-                        {formatEtb(lot.prizeAmountEtb)}
-                      </p>
-
-                      <div className="text-xs text-slate-600 space-y-1 pt-1">
-                        <p>
-                          Rule: <strong className="text-slate-800">{lot.mechanism.replace('_', ' ')}</strong> · Ticket{' '}
-                          <span className="font-mono font-semibold">{formatEtb(lot.ticketPriceEtb)}</span>
-                        </p>
-                        {availPoolCount !== null && (
-                          <p className="font-mono tabular-nums text-emerald-700">
-                            {availPoolCount} predefined tickets remaining
+                  return (
+                    <article
+                      key={lot.id}
+                      className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-2.5">
+                        <div>
+                          <h3 className="font-display text-base font-bold text-slate-900 leading-snug">
+                            {lot.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            <span className="font-mono font-medium text-slate-700">{lot.code}</span>
+                            {lot.amharicTitle ? ` · ${lot.amharicTitle}` : ''}
                           </p>
-                        )}
-                        <p className="flex items-center gap-1.5 font-mono tabular-nums text-slate-500">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>
-                            {lot.status === 'COMPLETED' || lot.status === 'DRAWN'
-                              ? `Drawn ${new Date(lot.drawDateMs).toLocaleDateString()}`
-                              : `Closes in ${formatRemaining(lot.closingDateMs, nowMs)}`}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
+                        </div>
 
-                    <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => setDetailLottery(lot)}
-                        className="flex-1 py-2 px-3 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                      >
-                        Details &amp; Rules
-                      </button>
-                      {canBuy ? (
+                        <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                          <p className="font-mono text-2xl font-bold text-blue-700 tabular-nums">
+                            {formatEtb(lot.prizeAmountEtb)}
+                          </p>
+                          <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                            {formatEtb(lot.ticketPriceEtb)} / ticket
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-600 space-y-1">
+                          <p>{howToPlayText}</p>
+                          {availPoolCount !== null && (
+                            <p className="font-mono tabular-nums text-emerald-700">
+                              {availPoolCount} predefined tickets remaining
+                            </p>
+                          )}
+                          <p className="flex items-center gap-1.5 font-mono tabular-nums text-slate-500">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {isResultsReady
+                                ? `Drawn ${new Date(lot.drawDateMs).toLocaleDateString()}`
+                                : lot.status === 'UPCOMING'
+                                ? `Opens ${new Date(lot.startDateMs).toLocaleDateString()}`
+                                : `Closes in ${formatRemaining(lot.closingDateMs, nowMs)}`}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
                         <button
                           type="button"
-                          onClick={() => setPurchasingLottery(lot)}
-                          className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+                          onClick={() => setDetailLottery(lot)}
+                          className="flex-1 min-h-[44px] py-2 px-3 text-xs font-medium text-slate-700 border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
                         >
-                          Buy Ticket
+                          Rules
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setTab('results')}
-                          className="flex-1 py-2 px-3 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
-                        >
-                          View Results
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                        {canBuy ? (
+                          <button
+                            type="button"
+                            onClick={() => setPurchasingLottery(lot)}
+                            className="flex-1 min-h-[44px] py-2 px-3 text-xs font-semibold text-white bg-blue-700 rounded-xl hover:bg-blue-800 cursor-pointer"
+                          >
+                            Buy Ticket
+                          </button>
+                        ) : isResultsReady ? (
+                          <button
+                            type="button"
+                            onClick={() => setTab('results')}
+                            className="flex-1 min-h-[44px] py-2 px-3 text-xs font-medium text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                          >
+                            View Results
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDetailLottery(lot)}
+                            className="flex-1 min-h-[44px] py-2 px-3 text-xs font-medium text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                          >
+                            {lot.status === 'UPCOMING' ? 'Opens Soon' : 'Sales Closed'}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -1069,12 +1184,58 @@ export function CustomerPortal({
 
         {/* PROFILE & KYC */}
         {tab === 'profile' && (
-          <WalletKycView
-            uid={userId}
-            privateProfile={privateProfile}
-            transactions={transactions.filter((tx) => tx.ownerId === userId)}
-            isAdmin={publicProfile?.role === 'ADMIN'}
-          />
+          <div className="space-y-4">
+            <div
+              className={`bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden ${
+                mobileFramePreview ? 'block' : 'md:hidden'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setTab('claims')}
+                className="w-full px-4 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">Prize Claims</p>
+                  <p className="text-[11px] text-slate-500">
+                    {openClaimsCount > 0 ? `${openClaimsCount} open claim(s)` : 'View winning claims'}
+                  </p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('payments')}
+                className="w-full px-4 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">Payment History</p>
+                  <p className="text-[11px] text-slate-500">Ticket purchases &amp; prize payouts</p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('notifications')}
+                className="w-full px-4 min-h-[56px] flex items-center justify-between gap-3 text-left hover:bg-slate-50 cursor-pointer"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">Alerts &amp; SMS Log</p>
+                  <p className="text-[11px] text-slate-500">
+                    {unreadNotifications > 0 ? `${unreadNotifications} unread alert(s)` : 'All caught up'}
+                  </p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            </div>
+
+            <WalletKycView
+              uid={userId}
+              privateProfile={privateProfile}
+              transactions={transactions.filter((tx) => tx.ownerId === userId)}
+              isAdmin={publicProfile?.role === 'ADMIN'}
+            />
+          </div>
         )}
       </div>
 
@@ -1082,7 +1243,7 @@ export function CustomerPortal({
       <nav
         className={`${
           mobileFramePreview
-            ? 'grid grid-cols-5 bg-white border-t border-slate-200 h-16'
+            ? 'grid grid-cols-5 bg-white/95 backdrop-blur-md border-t border-slate-200 h-16 shrink-0'
             : 'md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 h-16'
         }`}
       >
@@ -1091,8 +1252,8 @@ export function CustomerPortal({
             ['home', 'Home', Home],
             ['lotteries', 'Lotteries', TicketIcon],
             ['tickets', 'Tickets', Search],
-            ['claims', 'Claims', Award],
-            ['notifications', 'Alerts', Bell],
+            ['results', 'Results', Award],
+            ['profile', 'Account', UserIcon],
           ] as const
         ).map(([id, label, Icon]) => {
           const active = tab === id;
@@ -1101,43 +1262,44 @@ export function CustomerPortal({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`flex flex-col items-center justify-center min-h-[44px] cursor-pointer ${
-                active ? 'text-blue-700' : 'text-slate-500'
+              className={`flex flex-col items-center justify-center min-h-[44px] cursor-pointer transition-colors ${
+                active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <Icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium mt-0.5">{label}</span>
+              <span className="text-[11px] font-medium tracking-tight mt-0.5">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Lottery Details Modal */}
+      {/* Lottery Details Modal (Mobile Bottom Sheet / Desktop Centered Modal) */}
       {detailLottery && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto sm:hidden" />
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-mono text-slate-500">{detailLottery.code}</p>
-                <h3 className="font-display text-lg font-semibold text-slate-900">
+                <h3 className="font-display text-lg font-bold text-slate-900">
                   {detailLottery.title}
                 </h3>
+                <p className="text-xs font-mono text-slate-500 mt-0.5">{detailLottery.code}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailLottery(null)}
-                className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="min-h-[40px] px-3 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 Close
               </button>
             </div>
-            <p className="text-xs text-slate-600">{detailLottery.description}</p>
+            <p className="text-xs text-slate-600 leading-relaxed">{detailLottery.description}</p>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-1.5">
               <p>
-                <strong>Mechanism:</strong> {detailLottery.mechanism.replace('_', ' ')}
+                <strong>Mechanism:</strong> {detailLottery.mechanism.replace(/_/g, ' ')}
               </p>
               <p>
-                <strong>Draw Method:</strong> {detailLottery.drawMethod.replace('_', ' ')}
+                <strong>Draw Method:</strong> {detailLottery.drawMethod.replace(/_/g, ' ')}
               </p>
               <p>
                 <strong>Rules:</strong> {detailLottery.rulesText || 'Standard DLS draw rules apply.'}
@@ -1153,7 +1315,7 @@ export function CustomerPortal({
                 <strong>Draw Time:</strong> {new Date(detailLottery.drawDateMs).toLocaleString()}
               </p>
             </div>
-            {detailLottery.status === 'ACTIVE' && (
+            {detailLottery.status === 'ACTIVE' && detailLottery.closingDateMs > nowMs && (
               <button
                 type="button"
                 onClick={() => {
@@ -1161,9 +1323,9 @@ export function CustomerPortal({
                   setDetailLottery(null);
                   setPurchasingLottery(lot);
                 }}
-                className="w-full py-2.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+                className="w-full min-h-[48px] py-2.5 text-xs font-semibold text-white bg-blue-700 rounded-xl hover:bg-blue-800 cursor-pointer"
               >
-                Proceed to Purchase Ticket
+                Buy Ticket · {formatEtb(detailLottery.ticketPriceEtb)}
               </button>
             )}
           </div>
@@ -1179,14 +1341,16 @@ export function CustomerPortal({
           defaultBuyerName={publicProfile?.displayName || 'DLS Customer'}
           privateProfile={privateProfile}
           onClose={() => setPurchasingLottery(null)}
+          onViewMyTickets={() => setTab('tickets')}
         />
       )}
 
       {/* Winner Prize Claim Form Modal */}
       {activeClaim && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4">
-            <h3 className="font-display text-base font-semibold text-slate-900">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="w-10 h-1 bg-slate-300 rounded-full mx-auto sm:hidden" />
+            <h3 className="font-display text-base font-bold text-slate-900">
               Prize Claim Form — {activeClaim.ticketSerial}
             </h3>
             <p className="text-xs text-slate-600">
@@ -1199,7 +1363,7 @@ export function CustomerPortal({
                 value={claimFullName}
                 onChange={(e) => setClaimFullName(e.target.value)}
                 placeholder="Full Legal Name"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl"
               />
               <input
                 type="text"
@@ -1207,13 +1371,13 @@ export function CustomerPortal({
                 value={claimIdNumber}
                 onChange={(e) => setClaimIdNumber(e.target.value)}
                 placeholder="National / Kebele ID Number"
-                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                className="w-full min-h-[44px] px-3 py-2 font-mono border border-slate-300 rounded-xl"
               />
               <div className="grid grid-cols-2 gap-3">
                 <select
                   value={claimPayoutMethod}
                   onChange={(e) => setClaimPayoutMethod(e.target.value)}
-                  className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  className="min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl bg-white"
                 >
                   <option value="TELEBIRR">Telebirr</option>
                   <option value="BANK_TRANSFER">Bank Transfer</option>
@@ -1226,7 +1390,7 @@ export function CustomerPortal({
                   value={claimBankOrProvider}
                   onChange={(e) => setClaimBankOrProvider(e.target.value)}
                   placeholder="Bank / Provider Name"
-                  className="px-3 py-2 border border-slate-300 rounded-lg"
+                  className="min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl"
                 />
               </div>
               <input
@@ -1235,7 +1399,7 @@ export function CustomerPortal({
                 value={claimAccountHolder}
                 onChange={(e) => setClaimAccountHolder(e.target.value)}
                 placeholder="Account Holder Name"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl"
               />
               <input
                 type="text"
@@ -1243,27 +1407,27 @@ export function CustomerPortal({
                 value={claimAccountNumber}
                 onChange={(e) => setClaimAccountNumber(e.target.value)}
                 placeholder="Account or Wallet Number"
-                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                className="w-full min-h-[44px] px-3 py-2 font-mono border border-slate-300 rounded-xl"
               />
               <input
                 type="text"
                 value={claimDocRef}
                 onChange={(e) => setClaimDocRef(e.target.value)}
                 placeholder="ID Document Reference (optional)"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl"
               />
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setActiveClaim(null)}
-                  className="px-4 py-2 border border-slate-300 rounded-lg cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 border border-slate-300 rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submittingClaim}
-                  className="px-4 py-2 font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 font-semibold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 cursor-pointer"
                 >
                   {submittingClaim ? 'Submitting...' : 'Submit Claim for Verification'}
                 </button>
