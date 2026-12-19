@@ -127,9 +127,8 @@ export function CustomerPortal({
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
 
-  // Results & All Winners filters
-  const [resultsViewMode, setResultsViewMode] = useState<'BY_DRAW' | 'ALL_WINNERS'>('BY_DRAW');
-  const [selectedResultLotteryId, setSelectedResultLotteryId] = useState<string>('ALL');
+  // Results & All Winners unified filter ('CARDS' | 'ALL_WINNERS' | lotteryId)
+  const [resultFilter, setResultFilter] = useState<string>('CARDS');
   const [expandedResultDrawId, setExpandedResultDrawId] = useState<string | null>(null);
   const [winnerSearch, setWinnerSearch] = useState('');
 
@@ -202,13 +201,16 @@ export function CustomerPortal({
     return Array.from(map.values());
   }, [draws, publicWinners]);
 
+  const isSpecificLotteryFilter =
+    resultFilter !== 'CARDS' && resultFilter !== 'ALL_WINNERS';
+
   const filteredPublicWinners = useMemo(() => {
     const q = winnerSearch.trim().toLowerCase();
     const sorted = [...publicWinners].sort(
       (a, b) => b.wonAtMs - a.wonAtMs || b.prizeAmountEtb - a.prizeAmountEtb
     );
     return sorted.filter((w) => {
-      if (selectedResultLotteryId !== 'ALL' && w.lotteryId !== selectedResultLotteryId) {
+      if (isSpecificLotteryFilter && w.lotteryId !== resultFilter) {
         return false;
       }
       if (!q) return true;
@@ -221,12 +223,12 @@ export function CustomerPortal({
         (w.predefinedTicketCode || '').toLowerCase().includes(q)
       );
     });
-  }, [publicWinners, winnerSearch, selectedResultLotteryId]);
+  }, [publicWinners, winnerSearch, resultFilter, isSpecificLotteryFilter]);
 
   const filteredDraws = useMemo(() => {
     const q = winnerSearch.trim().toLowerCase();
     return draws.filter((d) => {
-      if (selectedResultLotteryId !== 'ALL' && d.lotteryId !== selectedResultLotteryId) {
+      if (isSpecificLotteryFilter && d.lotteryId !== resultFilter) {
         return false;
       }
       if (!q) return true;
@@ -243,7 +245,7 @@ export function CustomerPortal({
       );
       return matchesDraw || matchesWinner;
     });
-  }, [draws, publicWinners, selectedResultLotteryId, winnerSearch]);
+  }, [draws, publicWinners, resultFilter, isSpecificLotteryFilter, winnerSearch]);
 
   const unreadNotifications = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -773,8 +775,7 @@ export function CustomerPortal({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedResultLotteryId(lot.id);
-                              setResultsViewMode('BY_DRAW');
+                              setResultFilter(lot.id);
                               const matchingDraw = draws.find((d) => d.lotteryId === lot.id);
                               setExpandedResultDrawId(matchingDraw ? matchingDraw.id : null);
                               setTab('results');
@@ -932,14 +933,24 @@ export function CustomerPortal({
         {/* OFFICIAL LOTTERY RESULTS & ALL WINNERS */}
         {tab === 'results' && (() => {
           const selectedDraw =
-            filteredDraws.find((d) => d.id === expandedResultDrawId) ||
-            (selectedResultLotteryId !== 'ALL' ? filteredDraws[0] || null : null);
+            resultFilter === 'ALL_WINNERS'
+              ? null
+              : filteredDraws.find((d) => d.id === expandedResultDrawId) ||
+                (isSpecificLotteryFilter ? filteredDraws[0] || null : null);
 
           return (
             <section className="space-y-5">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div
+                className={`bg-white border border-slate-200 rounded-2xl space-y-4 ${
+                  mobileFramePreview ? 'p-4' : 'p-4 sm:p-5'
+                }`}
+              >
                 <div className="text-center space-y-1">
-                  <h2 className="font-display text-2xl font-bold text-slate-900">
+                  <h2
+                    className={`font-display font-bold text-slate-900 ${
+                      mobileFramePreview ? 'text-xl' : 'text-xl sm:text-2xl'
+                    }`}
+                  >
                     Results
                   </h2>
                   <p className="text-xs text-slate-500">
@@ -947,87 +958,81 @@ export function CustomerPortal({
                   </p>
                 </div>
 
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
-                    <select
-                      aria-label="Filter by lottery"
-                      value={selectedResultLotteryId}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSelectedResultLotteryId(val);
-                        if (val === 'ALL') {
-                          setExpandedResultDrawId(null);
-                        } else {
-                          const matchingDraw = draws.find((d) => d.lotteryId === val);
-                          setExpandedResultDrawId(matchingDraw ? matchingDraw.id : null);
-                        }
-                      }}
-                      className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white text-slate-800 sm:min-w-[220px]"
-                    >
-                      <option value="ALL">All Lotteries ({draws.length})</option>
-                      {resultLotteries.map((lot) => (
-                        <option key={lot.lotteryId} value={lot.lotteryId}>
-                          {lot.lotteryTitle} ({lot.lotteryCode})
-                        </option>
-                      ))}
-                    </select>
-
-                    <div className="relative flex-1 sm:max-w-xs">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={winnerSearch}
-                        onChange={(e) => setWinnerSearch(e.target.value)}
-                        placeholder="Search winner, ticket serial, or draw..."
-                        className="w-full min-h-[44px] sm:min-h-[38px] pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl"
-                      />
-                    </div>
-
-                    {(selectedResultLotteryId !== 'ALL' ||
-                      expandedResultDrawId !== null ||
-                      winnerSearch.trim() !== '') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedResultLotteryId('ALL');
-                          setExpandedResultDrawId(null);
-                          setWinnerSearch('');
-                        }}
-                        className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-xl hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                      >
-                        Reset
-                      </button>
+                <div
+                  className={
+                    mobileFramePreview
+                      ? 'flex flex-col gap-2.5 w-full min-w-0 pt-1'
+                      : 'flex flex-col sm:flex-row sm:items-center justify-center gap-2.5 w-full min-w-0 pt-1'
+                  }
+                >
+                  <select
+                    aria-label="Filter results"
+                    value={resultFilter}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setResultFilter(val);
+                      if (val === 'CARDS' || val === 'ALL_WINNERS') {
+                        setExpandedResultDrawId(null);
+                      } else {
+                        const matchingDraw = draws.find((d) => d.lotteryId === val);
+                        setExpandedResultDrawId(matchingDraw ? matchingDraw.id : null);
+                      }
+                    }}
+                    className={`w-full min-w-0 min-h-[44px] px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                      mobileFramePreview ? '' : 'sm:w-auto sm:min-w-[230px] sm:min-h-[38px]'
+                    }`}
+                  >
+                    <option value="CARDS">Result Cards ({draws.length})</option>
+                    <option value="ALL_WINNERS">All Winners ({publicWinners.length})</option>
+                    {resultLotteries.length > 0 && (
+                      <optgroup label="By Lottery">
+                        {resultLotteries.map((lot) => (
+                          <option key={lot.lotteryId} value={lot.lotteryId}>
+                            {lot.lotteryTitle} ({lot.lotteryCode})
+                          </option>
+                        ))}
+                      </optgroup>
                     )}
+                  </select>
+
+                  <div
+                    className={`relative w-full min-w-0 ${
+                      mobileFramePreview ? '' : 'sm:flex-1 sm:max-w-sm'
+                    }`}
+                  >
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={winnerSearch}
+                      onChange={(e) => setWinnerSearch(e.target.value)}
+                      placeholder="Search winner, ticket serial, or draw..."
+                      className={`w-full min-w-0 min-h-[44px] pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-xl bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                        mobileFramePreview ? '' : 'sm:min-h-[38px]'
+                      }`}
+                    />
                   </div>
 
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg text-xs self-start lg:self-auto">
+                  {(resultFilter !== 'CARDS' ||
+                    expandedResultDrawId !== null ||
+                    winnerSearch.trim() !== '') && (
                     <button
                       type="button"
-                      onClick={() => setResultsViewMode('BY_DRAW')}
-                      className={`min-h-[36px] px-3 py-1.5 rounded-md font-medium whitespace-nowrap cursor-pointer ${
-                        resultsViewMode === 'BY_DRAW'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
+                      onClick={() => {
+                        setResultFilter('CARDS');
+                        setExpandedResultDrawId(null);
+                        setWinnerSearch('');
+                      }}
+                      className={`w-full min-h-[44px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded-xl hover:bg-slate-100 whitespace-nowrap cursor-pointer ${
+                        mobileFramePreview ? '' : 'sm:w-auto sm:min-h-[38px] sm:bg-white'
                       }`}
                     >
-                      Result Cards ({filteredDraws.length})
+                      Reset Filters
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setResultsViewMode('ALL_WINNERS')}
-                      className={`min-h-[36px] px-3 py-1.5 rounded-md font-medium whitespace-nowrap cursor-pointer ${
-                        resultsViewMode === 'ALL_WINNERS'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      All Winners ({filteredPublicWinners.length})
-                    </button>
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {resultsViewMode === 'ALL_WINNERS' ? (
+              {resultFilter === 'ALL_WINNERS' ? (
                 <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
                   {filteredPublicWinners.length === 0 ? (
                     <div className="py-10 text-center text-xs text-slate-500">
@@ -1159,7 +1164,7 @@ export function CustomerPortal({
                         type="button"
                         onClick={() => {
                           setExpandedResultDrawId(null);
-                          setSelectedResultLotteryId('ALL');
+                          setResultFilter('CARDS');
                         }}
                         className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
                       >
@@ -1168,20 +1173,28 @@ export function CustomerPortal({
                       </button>
 
                       <div className="bg-white border border-amber-300 rounded-2xl overflow-hidden">
-                        <div className="relative h-44 sm:h-52 bg-slate-900">
-                          <LotteryBannerImage
-                            src={art.imageSrc}
-                            alt={selectedDraw.lotteryTitle}
-                            fallbackGradient={art.fallbackGradient}
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20" />
-                          <div className="absolute inset-x-0 bottom-0 p-5 text-white flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                            <div>
-                              <p className="text-xs font-mono text-amber-300">
+                        <div className="relative bg-slate-900 overflow-hidden">
+                          <div className="absolute inset-0">
+                            <LotteryBannerImage
+                              src={art.imageSrc}
+                              alt={selectedDraw.lotteryTitle}
+                              fallbackGradient={art.fallbackGradient}
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/60 to-slate-950/25" />
+                          </div>
+                          <div
+                            className={`relative z-10 text-white flex justify-end gap-3.5 ${
+                              mobileFramePreview
+                                ? 'min-h-[190px] p-4 flex-col'
+                                : 'min-h-[190px] sm:min-h-[210px] p-4 sm:p-5 flex-col sm:flex-row sm:items-end sm:justify-between'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-mono text-amber-300 break-words">
                                 {selectedDraw.lotteryCode} · Drawn{' '}
                                 {new Date(selectedDraw.drawnAtMs).toLocaleString()}
                               </p>
-                              <h3 className="font-display text-xl font-bold mt-0.5">
+                              <h3 className="font-display text-lg sm:text-xl font-bold mt-0.5 leading-snug">
                                 {selectedDraw.lotteryTitle}
                               </h3>
                               <p className="text-xs font-mono text-slate-200 tabular-nums mt-1">
@@ -1189,7 +1202,7 @@ export function CustomerPortal({
                                 {formatEtb(selectedDraw.totalPayoutEtb)}
                               </p>
                             </div>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="flex flex-wrap gap-2 shrink-0">
                               {selectedDraw.winningPredefinedCode ? (
                                 <span className="px-3.5 py-2 bg-amber-500 text-slate-950 font-mono text-xs font-bold rounded-xl">
                                   Winning Code: {selectedDraw.winningPredefinedCode}
@@ -1198,7 +1211,7 @@ export function CustomerPortal({
                                 selectedDraw.winningNumbers.map((n) => (
                                   <span
                                     key={n}
-                                    className="w-10 h-10 rounded-full bg-amber-500 text-slate-950 font-mono text-sm font-bold flex items-center justify-center tabular-nums shadow-sm"
+                                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-amber-500 text-slate-950 font-mono text-xs sm:text-sm font-bold flex items-center justify-center tabular-nums shadow-sm"
                                   >
                                     {String(n).padStart(2, '0')}
                                   </span>
@@ -1208,12 +1221,12 @@ export function CustomerPortal({
                           </div>
                         </div>
 
-                        <div className="p-5 space-y-4">
+                        <div className={mobileFramePreview ? 'p-4 space-y-4' : 'p-4 sm:p-5 space-y-4'}>
                           {userMatched.length > 0 && (
                             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1">
                               <p className="font-semibold text-slate-800">Your Ticket Check:</p>
                               {userMatched.map((ut) => (
-                                <p key={ut.id} className="font-mono tabular-nums text-slate-700">
+                                <p key={ut.id} className="font-mono tabular-nums text-slate-700 break-words">
                                   {ut.serialNumber}: {getTicketWinningStatusLabel(ut)}
                                   {ut.prizeWonEtb > 0 ? ` — ${formatEtb(ut.prizeWonEtb)}` : ''}
                                 </p>
@@ -1222,11 +1235,11 @@ export function CustomerPortal({
                           )}
 
                           <div className="border border-slate-200 rounded-xl overflow-hidden">
-                            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                              <span className="font-semibold text-slate-800">
+                            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-slate-800 min-w-0 truncate">
                                 Official Winning Tickets — {selectedDraw.lotteryTitle}
                               </span>
-                              <span className="font-mono text-slate-500 tabular-nums">
+                              <span className="font-mono text-slate-500 tabular-nums shrink-0">
                                 {drawWinners.length} ticket(s)
                               </span>
                             </div>
@@ -1385,7 +1398,7 @@ export function CustomerPortal({
                             type="button"
                             onClick={() => {
                               setExpandedResultDrawId(d.id);
-                              setSelectedResultLotteryId(d.lotteryId);
+                              setResultFilter(d.lotteryId);
                             }}
                             className="block w-full text-left relative aspect-[16/9] rounded-xl overflow-hidden bg-slate-900 cursor-pointer"
                           >
@@ -1415,7 +1428,7 @@ export function CustomerPortal({
                           type="button"
                           onClick={() => {
                             setExpandedResultDrawId(d.id);
-                            setSelectedResultLotteryId(d.lotteryId);
+                            setResultFilter(d.lotteryId);
                           }}
                           className="w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl transition-colors cursor-pointer"
                         >
